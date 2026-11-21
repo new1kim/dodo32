@@ -364,6 +364,11 @@ function getMortgageAnnualDebtForRow(row, index) {
   const loanCategory = categoryEl ? categoryEl.value : '신용';
   const { graceTerm, postTerm } = getGraceAdjustedTerm(row, term);
 
+  // [2026-11-20 추가] '제외' 체크된 행은 DSR 산정에서 빠지므로 연간부담도 0으로 본다.
+  //  (추가가능 금액·감액 안내가 제외된 대출까지 합산하던 문제를 막는다)
+  //  본건(첫 행)은 제외 대상이 아니므로 그대로 둔다.
+  if (index > 0 && row.classList.contains('is-dsr-excluded')) return 0;
+
   if (amt <= 0 || term <= 0 || combinedRate <= 0) return 0;
 
   // 신DTI 산정 기간 = min(입력 개월수, 180)개월.
@@ -453,71 +458,75 @@ function getMortgageRowsInputState() {
 }
 
 function updateMortgageReductionButtons() {
-  const buttons = document.querySelectorAll('.mort-reduction-btn');
+  // [2026-11-20 변경] 예전에는 '연간 원리금' 버튼과 '추가가능/감액필요' 버튼이 따로 있었다.
+  //  지금은 아래 합산 추출에서 한 버튼(mort-annual-total-btn)에 "연 1,438만 −9,974만" 형태로
+  //  같이 표시한다. 그래서 이 함수는 안내 계산 결과를 버튼용 데이터로만 담아둔다.
+  const buttons = document.querySelectorAll('.mort-annual-total-btn');
   if (!buttons.length) return;
 
   const incomeEls = document.querySelectorAll('.income-computed-hidden');
   const income = [...incomeEls].reduce((sum, el) => sum + (parseFloat((el.value || '').replace(/,/g, '')) || 0), 0);
 
+  // [2026-11-20 수정] 본건은 제외 대상이 아니므로 index>0 조건은 getMortgageAnnualDebtForRow 안에서 처리된다.
   let totalDsrDebt = 0;
   const rows = document.querySelectorAll('#mortgage-inputs .mortgage-row');
   rows.forEach((row, index) => {
     totalDsrDebt += getMortgageAnnualDebtForRow(row, index);
   });
 
-  // DSR 39.9%(사실상 40% 한도)를 꽹 채울 수 있는 여유 금액 계산에 쓰인다.
+  // DSR 39.9%(사실상 40% 한도)를 꽉 채울 수 있는 여유 금액 계산에 쓰인다.
   const DSR_TARGET_PERCENT = 39.9;
+  // 검증용 오버라이드(2026-11-20): 페이지에서 window.__DSR_ADJUST_TARGET_PERCENT 를 지정하면 그 값을 쓴다.
+  //  · 미지정이면 기존과 완전히 동일하게 39.9%로 동작한다.
+  const adjustTargetPercent = Number.isFinite(window.__DSR_ADJUST_TARGET_PERCENT)
+    ? window.__DSR_ADJUST_TARGET_PERCENT
+    : DSR_TARGET_PERCENT;
 
   buttons.forEach((btn) => {
     const memoRow = btn.closest('.mortgage-memo-row');
     const sourceRow = memoRow ? memoRow.previousElementSibling : null;
     const category = sourceRow?.querySelector('.mort-loan-category')?.value || '';
 
-    // 이 버튼은 "신용대" 인 추가대출 행에서만 노출한다.
-    // 본건(첫 행)이거나 신용대가 아닌 행은 버튼을 숨기고, 숨긴 만큼 메모창이 폭을 차지한다.
-    if (!sourceRow || sourceRow.classList.contains('first-row') || category !== '신용대') {
-      btn.hidden = true;
-      btn.style.display = 'none';
-      btn.dataset.status = 'hidden';
-      return;
-    }
-    btn.hidden = false;
-    btn.style.display = '';
+    // 초기화: 조정량 없음
+    btn.dataset.status = 'none';
+    btn.dataset.addable = '';
+    btn.dataset.adjust = '';
+
+    // 계산제외된 행은 DSR 합산에서 빠지므로 조정 안내(±)도 표시하지 않는다.
+    if (!sourceRow || sourceRow.classList.contains('is-dsr-excluded') || sourceRow.classList.contains('first-row')) return;
+    // 조정 안내는 기존과 동일하게 신용대 보유대출 행에만 표시한다.
+    if (category !== '신용대') return;
 
     // 입력 누락 안내가 우선(금리/개월 미입력 시 계산 불가)
     const hint = getMortgageRowInputHint(sourceRow);
-    if (hint.message) {
-      btn.textContent = hint.message;
-      btn.dataset.status = 'missing';
-      btn.dataset.addable = '';
-      return;
-    }
+    if (hint.message || hint.rowInfoEmpty) return;
 
-    // DSR 39.9% 기준으로 두 가지 경우를 모두 표시한다.
-    //  - 초과: 이 행을 감액해야 하는 금액 → "N만 감액필요"
-    //  - 여유: 이 행으로 더 받을 수 있는 금액 → "N만 추가가능"
+    // DSR 39.9% 기준으로 두 가지 경우를 표시한다.
+    //  - 초과: 이 행을 감액해야 하는 금액 → "−9,974만" (빨강)
+    //  - 여유: 이 행으로 더 받을 수 있는 금액 → "+2,100만" (파랑)
     // 감액액/추가액은 같은 역산식(calcAddableLoanForRow)의 부호만 뒤집어 구한다.
-    const diff = calcAddableLoanForRow(sourceRow, income, totalDsrDebt, DSR_TARGET_PERCENT);
+    const diff = calcAddableLoanForRow(sourceRow, income, totalDsrDebt, adjustTargetPercent);
     if (diff > 0) {
-      btn.textContent = `${formatAddableAmount(diff)} 추가가능`;
       btn.dataset.status = 'possible';
       btn.dataset.addable = String(Math.round(diff));
+      btn.dataset.adjust = `+${formatAdjustAmount(diff)}`;
       return;
     }
     if (diff < 0) {
       // 감액이 필요하지만 이 행 연부담으로는 목표까지 못 내리는 경우,
       // 이 행에서 줄일 수 있는 최대치(현재 금액 전체)를 감액액으로 표시한다.
-      const reduce = Math.abs(diff);
-      btn.textContent = `${formatAddableAmount(reduce)} 감액필요`;
       btn.dataset.status = 'reduce';
       btn.dataset.addable = '0';
+      btn.dataset.adjust = `−${formatAdjustAmount(Math.abs(diff))}`;
       return;
     }
-    // diff === 0: 정확히 39.9%에 걸린 경우
-    btn.textContent = hint.rowInfoEmpty ? '' : '추가가능 0만';
-    btn.dataset.status = hint.rowInfoEmpty ? 'empty' : 'possible';
+    // diff === 0: 정확히 39.9%에 걸린 경우 → 조정할 것이 없으므로 ± 표시를 생략한다.
+    btn.dataset.status = 'possible';
     btn.dataset.addable = '0';
   });
+
+  // 계산 결과를 반영해 버튼 문구를 한 번에 다시 그린다.
+  updateMortgageAnnualTotalButtons();
 }
 
 /* 해당 행의 조건(금리·기간·상환방식)을 유지한 채로 금액을 늘이면 DSR이 얼마나 오를지 역산해
@@ -552,6 +561,112 @@ function formatAddableAmount(amount) {
   }
   const man = Math.floor(n / 10000);
   return `${man.toLocaleString()}만`;
+}
+
+/* [2026-11-20 추가] 대출행의 "연간 원리금"(연 원금 + 연 이자)을 계산한다.
+   - 금액·금리·개월수가 모두 있어야 계산하며, 없으면 0을 돌려준다(버튼에서 '-' 표시).
+   - 버튼 표시 기준: ① 실제 연간 원리금 전액(이자만 구분·만기일시도 원금 포함)
+                     ② 금리는 ST금리를 포함한 합산금리(DSR 계산과 동일)
+   - 거치기간이 있으면 거치 중 원금은 갚지 않으므로 해당 개월수만큼 연 원금을 줄인다.
+     (예: 360개월·거치 12개월 → 첫해 연 원금 = 대출금 × 12 / 360이 아니라 대출금 × 12 ÷ (360-12)) */
+function getMortgageAnnualTotalForRow(row) {
+  if (!row) return 0;
+  const amt = parseFloat((row.querySelector('.mort-amt')?.value || '').replace(/,/g, '')) || 0;
+  const ratePct = parseFloat(row.querySelector('.mort-rate')?.value || '') || 0;
+  const stPct = parseFloat(row.querySelector('.mort-st-rate')?.value || '') || 0;
+  const rate = (ratePct + stPct) / 100; // ST금리 포함 합산금리
+  const term = parseInt(row.querySelector('.mort-term')?.value || '', 10) || 0;
+  const type = row.querySelector('.mort-type')?.value || '원리금';
+  const category = row.querySelector('.mort-loan-category')?.value || '';
+
+  // 연간원리금 직접입력 행은 입력한 금액을 그대로 쓴다.
+  if (category === '연간원리금') {
+    return parseFloat((row.querySelector('.mort-annual')?.value || '').replace(/,/g, '')) || 0;
+  }
+
+  if (amt <= 0 || rate <= 0) return 0;
+
+  // 이자: 상환방식별 연 이자 (원금균등·원리금균등은 잔액이 줄어드는 평균 기준)
+  let annualInterest;
+  if (type === '만기') annualInterest = amt * rate;
+  else if (type === '원금') annualInterest = amt * rate * (term + 1) / (term * 2);
+  else annualInterest = term > 0
+    ? Math.max(원리금균등_계산대출(amt, rate, term).월상환금액 * 12 - amt * 12 / term, 0)
+    : 0;
+
+  // 원금을 갚는 방식(원리금·원금)만 연 원금을 더한다. 만기일시·이자만은 이자만 부담.
+  if (type !== '원리금' && type !== '원금') return annualInterest;
+  if (term <= 0) return annualInterest;
+
+  const graceTerm = row.querySelector('.mort-grace-check')?.checked
+    ? (parseInt(row.querySelector('.mort-grace-term')?.value || '', 10) || 0)
+    : 0;
+  const principalMonths = Math.min(12, Math.max(term - graceTerm, 0));
+  return annualInterest + amt * principalMonths / term;
+}
+
+/* 연간 원리금 버튼 문구: 만 단위로 표기한다. 1억 이상은 '1억 2,345만'. */
+function formatAnnualTotalWon(amount) {
+  const n = Math.round(Number(amount) || 0);
+  if (!(n > 0)) return '-';
+  if (n >= 100000000) {
+    const eok = Math.floor(n / 100000000);
+    const man = Math.floor((n % 100000000) / 10000);
+    return man > 0 ? `${eok}억 ${man.toLocaleString()}만` : `${eok}억`;
+  }
+  const man = Math.floor(n / 10000);
+  return man > 0 ? `${man.toLocaleString()}만` : '-';
+}
+
+/* 조정 금액 문구: 만 단위, 1억 이상은 '1억 2,345만' (부호는 붙이지 않는다) */
+function formatAdjustAmount(amount) {
+  const n = Math.round(Number(amount) || 0);
+  if (!(n > 0)) return '0';
+  if (n >= 100000000) {
+    const eok = Math.floor(n / 100000000);
+    const man = Math.floor((n % 100000000) / 10000);
+    return man > 0 ? `${eok}억 ${man.toLocaleString()}만` : `${eok}억`;
+  }
+  const man = Math.floor(n / 10000);
+  return man > 0 ? `${man.toLocaleString()}만` : '0';
+}
+
+/* [2026-11-20 변경] 메모줄 왼쪽 버튼을 하나로 합쳤다.
+   표시 예시
+     · 감액 필요  →  "연 1,438만  −9,974만"   (빨강)
+     · 추가 가능  →  "연 1,438만  +2,100만"   (파랑)
+     · 정상       →  "연 1,438만"              (초록)
+     · 계산제외   →  "연 1,438만"              (회색)
+   · 앞부분은 그 대출의 실제 연간 원리금(고정 사실), 뒤부분만 상태에 따라 ± 로 바뀐다.
+   · 값이 없으면 "연 -" 로 표시한다.
+   · 조정량(dataset.adjust/status)은 바로 위 updateMortgageReductionButtons()가 채웠다. */
+function updateMortgageAnnualTotalButtons() {
+  document.querySelectorAll('#mortgage-inputs .mort-annual-total-btn').forEach((btn) => {
+    const memoRow = btn.closest('.mortgage-memo-row');
+    const sourceRow = memoRow ? memoRow.previousElementSibling : null;
+    const total = getMortgageAnnualTotalForRow(sourceRow);
+    const annualText = formatAnnualTotalWon(total);
+    const adjust = btn.dataset.adjust || '';
+
+    // 문구는 span 으로 나눠 색을 다르게 준다(앞: 연간 원리금 / 뒤: ±조정량).
+    const annualSpan = `<span class="mort-annual-total-main">연 ${annualText}</span>`;
+    const adjustSpan = adjust ? `<span class="mort-annual-total-adjust">${adjust}</span>` : '';
+    const nextHtml = annualSpan + adjustSpan;
+    if (btn.innerHTML !== nextHtml) btn.innerHTML = nextHtml;
+
+    // 상태 클래스: adjust(빨강) / possible(파랑) / 기본(초록)
+    btn.classList.toggle('is-adjust', btn.dataset.status === 'reduce');
+    btn.classList.toggle('is-possible', btn.dataset.status === 'possible' && !!adjust);
+    // 계산제외 행은 회색으로 낮춘다.
+    btn.classList.toggle('is-excluded', !!sourceRow && sourceRow.classList.contains('is-dsr-excluded'));
+
+    btn.dataset.annual = total > 0 ? String(Math.round(total)) : '';
+    // 접근성: 화면에는 '−9,974만' 만 보이므로 읽기용 문구를 함께 지정한다.
+    const statusText = btn.dataset.status === 'reduce' ? '감액 필요'
+      : (btn.dataset.status === 'possible' && adjust ? '추가 가능' : '');
+    btn.setAttribute('aria-label', `연간 원리금 ${annualText}${statusText ? ', ' + statusText + ' ' + adjust : ''}`);
+    btn.title = btn.getAttribute('aria-label');
+  });
 }
 
 function openDebtReductionRecommendation(button) {
@@ -1632,9 +1747,9 @@ function updateLoanCategory(select) {
     const jeonseChip = row.querySelector('.type-btn-trigger');
     if (jeonseChip) jeonseChip.textContent = '만기';
   }
-  const reductionButton = row.nextElementSibling?.querySelector('.mort-reduction-btn');
+  const reductionButton = row.nextElementSibling?.querySelector('.mort-annual-total-btn');
   if (reductionButton) {
-    // 버튼 노출 여부는 updateMortgageReductionButtons()가 '신용대' 기준으로 일괄 처리한다.
+    // 보조설명은 updateMortgageAnnualTotalButtons()가 금액·상태에 맞춰 다시 채운다.
     reductionButton.setAttribute('aria-label', 'DSR 39.9% 기준 추가가능 금액');
   }
   if (typeof 자동계산 === 'function') 자동계산();
@@ -2078,6 +2193,8 @@ function bindMortgageRowEvents(row) {
     el.addEventListener("input", (e) => {
       e.target.value = e.target.value.replace(/\D/g, '');
       if (typeof 자동계산 === 'function') 자동계산();
+      // [2026-11-20 추가] 거치 개월수 변경 시 연간 원리금 버튼도 다시 계산한다.
+      updateMortgageReductionButtons();
     });
   });
 
@@ -2132,6 +2249,8 @@ function bindMortgageRowEvents(row) {
       __dsrRestoredFromStorage = false;
       applyDefaultProfileToRow(row, nextProfile);
       if (typeof saveDSRInputs === 'function') saveDSRInputs();
+      // [2026-11-20 추가] 새 프로필의 금리·기간으로 연간 원리금도 다시 계산한다.
+      updateMortgageReductionButtons();
     });
   }
 
@@ -2141,6 +2260,8 @@ function bindMortgageRowEvents(row) {
     el.addEventListener("change", (e) => {
       if (e.target.classList.contains('mort-grace-check')) showBubble(e.target.checked ? "거치 적용" : "거치 해제");
       if (typeof 자동계산 === 'function') 자동계산();
+      // [2026-11-20 추가] 거치 적용 여부에 따라 연간 원리금 버튼도 다시 계산한다.
+      updateMortgageReductionButtons();
     });
   });
 }
@@ -2473,15 +2594,25 @@ function 주담대행추가() {
   memoRow.className = 'mortgage-memo-row';
   // 필요일자는 물건지정보 표 하단(잔금일자)으로 이동했다. 마크업은 빈 문자열로 둔다.
   const needDateMarkup = '';
-  const reductionButtonMarkup = isFirstRow ? '' : `<button type="button" class="mort-reduction-btn" hidden style="display:none;" aria-label="DSR 39.9% 기준 추가가능 금액"></button>`;
+  // [2026-11-20 변경] 예전 '추가가능/감액필요' 전용 버튼은 없앴다.
+  //  그 내용은 아래 '연간 원리금' 버튼에 "연 1,438만 −9,974만" 형태로 합쳐 보인다.
   const memoTextareaMarkup = `<textarea class="mort-memo" placeholder="메모 입력" lang="ko" rows="1" autocomplete="off"></textarea>`;
+  // 메모 입력창 왼쪽 버튼: 연간 원리금 + (필요 시) ±조정금액을 한 번에 보여준다.
+  //  문구는 updateMortgageAnnualTotalButtons()가 채우고, 클릭 시 상세 안내가 뜼다.
+  const annualTotalButtonMarkup = `<button type="button" class="mort-annual-total-btn" aria-label="연간 원리금" aria-live="polite"><span class="mort-annual-total-main">연 -</span></button>`;
+  // [2026-11-20 추가] 연간 원리금 버튼 왼쪽 '계산제외' 체크박스.
+  //  체크하면 이 행을 DSR·DTI·신DTI 합산에서 빠진다(입력값은 그대로 보존).
+  //  [2026-11-20 변경] 본건(첫 행)에는 표시하지 않는다 - 본건 제외는 상담 취지와 맞지 않으므로
+  //  첫 행은 줄 자체를 만들지 않고, 추가된 보유대출 행에만 넣는다.
+  const excludeCheckMarkup = isFirstRow ? '' : `<label class="mort-exclude-check-wrap" title="DSR/DTI/신DTI 계산에서 제외"><input type="checkbox" class="mort-exclude-check"><span class="mort-exclude-check-text">제외</span></label>`;
   // 신용대·원리금은 상환방식 선택기를 메모 행 오른쪽으로 옮긴다(C타입).
   // → 첫 행은 드롭다운·금액·금리·개월만 쓰고, 상환방식은 메모 옆에 둔다.
   const repaymentSlotMarkup = `<div class="mort-repayment-slot"></div>`;
   memoRow.innerHTML = `
     <td colspan="4" class="no-bg">
       <div class="mortgage-memo-row-inner">
-        ${reductionButtonMarkup}
+        ${excludeCheckMarkup}
+        ${annualTotalButtonMarkup}
         ${needDateMarkup}
         ${memoTextareaMarkup}
         ${repaymentSlotMarkup}
@@ -2490,10 +2621,33 @@ function 주담대행추가() {
   `;
   tbody.appendChild(memoRow);
 
-  const reductionBtn = memoRow.querySelector('.mort-reduction-btn');
-  if (reductionBtn) {
-    reductionBtn.addEventListener('click', () => openDebtReductionRecommendation(reductionBtn));
-    // 실제 표시 여부·문구는 updateMortgageReductionButtons()가 결정한다(신용대 행만 노출).
+  // [2026-11-20 변경] 통합 버튼 클릭 → 기존 감액/추가가능 상세 안내 모달을 그대로 재사용한다.
+  //  (신용대 보유대출 행에서 데이터가 있을 때만 동작한다)
+  const annualTotalBtn = memoRow.querySelector('.mort-annual-total-btn');
+  if (annualTotalBtn) {
+    annualTotalBtn.addEventListener('click', () => {
+      if (annualTotalBtn.dataset.status === 'reduce' || annualTotalBtn.dataset.status === 'possible') {
+        openDebtReductionRecommendation(annualTotalBtn);
+      }
+    });
+  }
+
+  // [2026-11-20 추가] '계산제외' 체크박스: 체크 상태를 행 클래스로 동기화하고 전체를 재계산한다.
+  const excludeCheck = memoRow.querySelector('.mort-exclude-check');
+  if (excludeCheck) {
+    const syncExcludeVisual = () => {
+      memoRow.querySelector('.mort-exclude-check-wrap')?.classList.toggle('is-excluded-checked', excludeCheck.checked);
+    };
+    syncExcludeVisual();
+    excludeCheck.addEventListener('change', () => {
+      newRow.classList.toggle('is-dsr-excluded', excludeCheck.checked);
+      syncExcludeVisual();
+      showBubble(excludeCheck.checked ? "DSR/DTI 계산에서 제외됨" : "DSR/DTI 계산에 포함됨");
+      if (typeof 자동계산 === 'function') 자동계산();
+      updateMortgageReductionButtons();
+      if (typeof updateLoanInfoSummary === 'function') updateLoanInfoSummary();
+      if (typeof saveDSRInputs === 'function') saveDSRInputs();
+    });
   }
 
   bindMortgageRowEvents(newRow);
@@ -3527,7 +3681,6 @@ function 소득1초기화() {
 }
 
 function 선택초기화() {
-  const savedDefaultFirstRowData = getStoredJson("DEFAULT_FIRST_ROW_DATA");
 
   소득1초기화();
 
@@ -3555,37 +3708,24 @@ function 선택초기화() {
   if (ltvMinorLeaseInput) ltvMinorLeaseInput.value = "";
 
   const firstRow = document.querySelector('#mortgage-inputs .mortgage-row');
-  // 아래 두 값은 뒤쪽(병합 해제) 블록에서도 다시 쓰므로 이 if 블록 밖에서 선언한다.
-  //  (블록 안 const 로 두면 뒤 블록에서 ReferenceError 가 나 초기화가 중간에 멈춘다)
-  let resetProfile = '6M';
-  let resetProfileValues = { rate: '', stRate: '', term: '' };
   if (firstRow) {
     const mortAmt = firstRow.querySelector('.mort-amt');
     if (mortAmt) mortAmt.value = '';
     const mortAnnual = firstRow.querySelector('.mort-annual');
     if (mortAnnual) mortAnnual.value = '';
 
-    // [2026-11-11 재변경] 초기화는 "화면을 빈 상태로 되돌리기"다.
-    //  · 금리: 빈값 (예전에는 저장된 기본값 금리를 칸에 채웠는데, 그 값이 구분을 바꿔도
-    //    그대로 보여 "원리금 금리가 초기화 후에도 남는" 문제가 생겼다)
-    //  · ST금리: 6M=3% / 5Y·2Y=1.5% (기본값 설정 팝업 저장값이 있으면 그것)
-    //  · 기간: 360개월 (기본값 설정 팝업 저장값이 있으면 그것)
+    // [2026-11-17 재변경] 초기화는 "화면을 빈 상태로 되돌리기"다.
+    //  · 금리·ST금리·기간: 모두 빈값
+    //    (예전에는 ST금리 3%/1.5%, 기간 360을 기본값으로 채웠는데, 초기화 후에도
+    //     값이 남아 있으면 "초기화가 안 된 것"처럼 보였다)
     const rateInput = firstRow.querySelector('.mort-rate');
     if (rateInput) rateInput.value = '';
 
-    resetProfile = firstRow.querySelector('.mort-default-profile')?.value
-      || firstRow.querySelector('.mort-default-switch')?.dataset.profile
-      || '6M';
-    resetProfileValues = getDefaultProfileValues(resetProfile, savedDefaultFirstRowData);
-
     const stRateInput = firstRow.querySelector('.mort-st-rate');
-    if (stRateInput) {
-      stRateInput.value = resetProfileValues.stRate
-        || (resetProfile === '5Y' || resetProfile === '2Y' ? '1.5' : '3');
-    }
+    if (stRateInput) stRateInput.value = '';
 
     const termInput = firstRow.querySelector('.mort-term');
-    if (termInput) termInput.value = resetProfileValues.term || '360';
+    if (termInput) termInput.value = '';
 
     const firstMemoRow = firstRow.nextElementSibling;
     if (firstMemoRow && firstMemoRow.classList.contains('mortgage-memo-row')) {
@@ -3599,6 +3739,9 @@ function 선택초기화() {
     firstRow.querySelectorAll(CHECKBOX_INPUT_SELECTOR).forEach(checkbox => {
       checkbox.checked = false;
     });
+    // [2026-11-20 변경] 본건은 제외 체크박스를 쓰지 않으므로, 남아 있을 수 있는 제외 상태만 지운다.
+    //  (체크박스 자체는 본건 메모줄에 만들지 않는다)
+    firstRow.classList.remove('is-dsr-excluded');
   }
 
   // "대출 추가"로 늘어난 두 번째 이후 대출 행은 값만 지우지 말고 행 자체를 제거해야
@@ -3659,15 +3802,14 @@ function 선택초기화() {
         applyCompactRepaymentLayout(firstRow, false);
         applyJeonseRowLayout(firstRow);
       }
-      // 플래그로 막혔을 수 있으므로 기본값을 다시 적용한다.
-      //  (금리는 초기화 시 항상 빈값 - 위 주석 참조)
+      // 레이아웃 전환 중 다른 경로가 값을 채웠을 수 있으므로 한 번 더 비운다.
+      //  (금리·ST금리·기간 모두 초기화 시 빈값 - 위 주석 참조)
       const rateInput = firstRow.querySelector('.mort-rate');
       if (rateInput) rateInput.value = '';
       const stInput = firstRow.querySelector('.mort-st-rate');
-      if (stInput) stInput.value = resetProfileValues.stRate
-        || (resetProfile === '5Y' || resetProfile === '2Y' ? '1.5' : '3');
+      if (stInput) stInput.value = '';
       const termEl = firstRow.querySelector('.mort-term');
-      if (termEl) termEl.value = resetProfileValues.term || '360';
+      if (termEl) termEl.value = '';
     } finally {
       __dsrRestoring = prevRestoring;
     }
@@ -3748,6 +3890,9 @@ function 선택초기화() {
       btn.classList.toggle('active', (btn.getAttribute('onclick') || '').includes("'원리금'"));
     });
   }
+
+  // [2026-11-20 추가] 초기화로 금액·금리·개월수가 비었으므로 연간 원리금 버튼도 '-' 상태로 맞춘다.
+  updateMortgageReductionButtons();
 
   showBubble("입력 내용이 초기화되었습니다.");
 }
@@ -4475,6 +4620,9 @@ function saveMortgageRows() {
       loanCategory: row.querySelector('.mort-loan-category')?.value || (row.classList.contains('first-row') ? '주담대' : '신용대'),
       graceCheck: row.querySelector('.mort-grace-check')?.checked || false,
       graceTerm: row.querySelector('.mort-grace-term')?.value || '',
+      // [2026-11-20 추가] 메모줄 '계산제외' 체크박스 상태(DSR/DTI/신DTI 합산 제외)
+      //  본건(첫 행)은 제외 대상이 아니므로 항상 false 로 저장한다.
+      exclude: !row.classList.contains('first-row') && row.classList.contains('is-dsr-excluded'),
       memo: row.nextElementSibling?.classList.contains('mortgage-memo-row')
         ? (row.nextElementSibling.querySelector('.mort-memo')?.value || '')
         : '',
@@ -4670,6 +4818,16 @@ function loadMortgageRows() {
         if (loanCategory) loanCategory.value = storedCategory;
         if (graceCheck) graceCheck.checked = rowData.graceCheck;
         if (graceTerm) graceTerm.value = rowData.graceTerm;
+        // [2026-11-20 추가] '계산제외' 체크 상태 복원(행 클래스 + 메모줄 체크박스)
+        //  [2026-11-20 변경] 본건(첫 행)은 제외 체크박스가 없으므로, 예전 저장값에 exclude=true 가 있어도 무시한다.
+        const appliedExclude = !isFirstRow && !!rowData.exclude;
+        currentRow.classList.toggle('is-dsr-excluded', appliedExclude);
+        const restoredExcludeCheck = currentRow.nextElementSibling?.querySelector('.mort-exclude-check');
+        if (restoredExcludeCheck) {
+          restoredExcludeCheck.checked = appliedExclude;
+          currentRow.nextElementSibling.querySelector('.mort-exclude-check-wrap')
+            ?.classList.toggle('is-excluded-checked', appliedExclude);
+        }
 
         const memoRow = currentRow.nextElementSibling;
         if (memoRow && memoRow.classList.contains('mortgage-memo-row')) {
@@ -4698,8 +4856,8 @@ function loadMortgageRows() {
           const activeBtn = currentRow.querySelector('.type-btn.active');
           if (activeBtn) restoreTrigger.textContent = activeBtn.textContent.trim();
         }
-        const reductionButton = memoRow?.querySelector('.mort-reduction-btn');
-        if (reductionButton) reductionButton.hidden = true;
+        const reductionButton = memoRow?.querySelector('.mort-annual-total-btn');
+        if (reductionButton) reductionButton.hidden = false;
 
         // 본건 행: 마지막으로 선택했던 금리 프로필(6M/5Y)도 함께 복원한다.
         // (프로필 버튼 표시만 맞추고, 금리·ST·기간은 위에서 저장값을 그대로 넣었으므로 건드리지 않는다)
@@ -5828,6 +5986,11 @@ function initPropertyExtraFields() {
   if (resetBtn) {
     resetBtn.addEventListener('click', () => {
       settlementInput.value = '';
+      // [2026-11-12 수정] 초기화 직후 자동저장(saveDSRInputs)이 다시 실행되면 화면에 남아 있던
+      //  잔금일자/메모 값이 저장소에 그대로 다시 기록되어, 새로고침하면 되살아났다.
+      //  → 화면을 비운 뒤 저장소도 다시 비운다.
+      consultLocalStorage.removeItem('DSR_propertySettlementDate');
+      consultLocalStorage.removeItem('DSR_propertyInfoMemo');
       consultLocalStorage.removeItem('DSR_propertyLoanType');
       consultLocalStorage.removeItem('DSR_propertyJeonseGuarantee');
       consultLocalStorage.removeItem('DSR_creditScoreKCB');
@@ -5844,6 +6007,9 @@ function initPropertyExtraFields() {
         propertyMemo.value = '';
         if (typeof autoResizeMemoTextarea === 'function') autoResizeMemoTextarea(propertyMemo);
       }
+      // 위에서 비운 값이 자동저장으로 다시 기록되지 않도록 한 번 더 지운다.
+      consultLocalStorage.removeItem('DSR_propertySettlementDate');
+      consultLocalStorage.removeItem('DSR_propertyInfoMemo');
     });
   }
 }

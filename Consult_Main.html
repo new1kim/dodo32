@@ -1008,8 +1008,9 @@
       addRatio('DTI', dtiVal);
 
       // 신DTI는 주담대가 2건 이상일 때만 표시한다.
+      //  [2026-11-20 수정] 계산제외(.is-dsr-excluded) 행은 건수에서 빼야 합산과 일치한다.
       var mortgageCount = 0;
-      document.querySelectorAll('#mortgage-inputs .mortgage-row .mort-loan-category').forEach(function (el) {
+      document.querySelectorAll('#mortgage-inputs .mortgage-row:not(.is-dsr-excluded) .mort-loan-category').forEach(function (el) {
         if (el.value === '주담대') mortgageCount++;
       });
       if (mortgageCount >= 2) addRatio('신DTI', newDtiVal);

@@ -1012,6 +1012,126 @@ td:has(.type-btn-row) {
 }
 /* 숨김 상태(신용대 행이 아니거나 본건 행): 남은 공간을 메모창이 그대로 차지한다. */
 .mort-reduction-btn[hidden] { display: none !important; }
+/* [2026-11-20 변경] 메모 입력창 왼쪽 통합 버튼
+   한 버튼에 "연 1,438만  −9,974만" 처럼 연간 원리금 + 조정량을 함께 표시한다.
+   · 기본(초록) : 연간 원리금만 (조정 없음)
+   · is-adjust(빨강) : 감액 필요  → 뒤에 −금액
+   · is-possible(파랑): 추가 가능  → 뒤에 +금액
+   · is-excluded(회색): 계산제외 상장 */
+.mort-annual-total-btn {
+  width: auto !important;
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 9px;
+  margin: 0;
+  border: 1px solid #bbf7d0;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #f0fdf4, #dcfce7);
+  color: #15803d;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.05;
+  white-space: nowrap;
+  cursor: default;
+  box-shadow: 0 2px 8px rgba(22, 163, 74, 0.12);
+  min-height: 28px;
+  height: 100%;
+  align-self: stretch;
+}
+/* 앞부분(연간 원리금): 항상 같은 자리·같은 색 */
+.mort-annual-total-main { color: inherit; }
+/* 용부분(±조정량): 숫자만 강조되고 부호가 방향을 알려준다. */
+.mort-annual-total-adjust {
+  padding-left: 6px;
+  border-left: 1px dashed currentColor;
+  font-weight: 900;
+  opacity: 0.95;
+}
+/* 감액 필요: 빨강 (클릭하면 상세 안내) */
+.mort-annual-total-btn.is-adjust {
+  border-color: #fecaca;
+  background: linear-gradient(135deg, #fef2f2, #fee2e2);
+  color: #b91c1c;
+  box-shadow: 0 2px 8px rgba(220, 38, 38, 0.14);
+  cursor: pointer;
+}
+/* 추가 가능: 파랑 (클릭하면 상세 안내) */
+.mort-annual-total-btn.is-possible {
+  border-color: #bfdbfe;
+  background: linear-gradient(135deg, #eff6ff, #dbeafe);
+  color: #1d4ed8;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.14);
+  cursor: pointer;
+}
+.mort-annual-total-btn.is-adjust:hover,
+.mort-annual-total-btn.is-possible:hover { filter: brightness(0.97); }
+/* 계산제외: 회색으로 낮춤 */
+.mort-annual-total-btn.is-excluded {
+  border-color: #e2e8f0;
+  background: #f8fafc;
+  color: #94a3b8;
+  box-shadow: none;
+  cursor: default;
+}
+/* 좁은 화면에서도 한 줄을 유지한다(줄바꿈 금지). */
+.mort-annual-total-btn { white-space: nowrap; }
+/* [2026-11-20 추가] 연간 원리금 버튼 왼쪽 '제외' 체크박스 */
+.mort-exclude-check-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  flex: 0 0 auto;
+  height: 100%;
+  min-height: 28px;
+  padding: 4px 7px;
+  margin: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+.mort-exclude-check-wrap input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  flex: 0 0 auto;
+  accent-color: #dc2626;
+  cursor: pointer;
+}
+/* 체크된 상태: 빨간색으로 강조 (계산에서 빼졌음을 바로 알 수 있게) */
+.mort-exclude-check-wrap:has(input:checked) {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+/* 제외된 행은 금액 등 입력칸을 파일한 상태처럼 보이게 한다(값은 유지). */
+.mortgage-row.is-dsr-excluded .mort-amt,
+.mortgage-row.is-dsr-excluded .mort-rate,
+.mortgage-row.is-dsr-excluded .mort-st-rate,
+.mortgage-row.is-dsr-excluded .mort-term {
+  opacity: 0.55;
+  text-decoration: line-through;
+  color: #94a3b8;
+}
+/* :has() 를 지원하지 않는 WebView 용 fallback (스크립트가 is-excluded-checked 클래스를 붙임) */
+.mort-exclude-check-wrap.is-excluded-checked {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+}
 /* 가로 폭이 좁을 때: 버튼이 줄어들고 메모창이 남은 폭을 채운다. */
 .mortgage-memo-row-inner .mort-memo { flex: 1 1 auto; min-width: 0; }
 .mort-reduction-btn:hover {

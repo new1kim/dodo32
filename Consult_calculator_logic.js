@@ -372,6 +372,11 @@ function 자동계산() {
     const term = termEl ? (parseInt(termEl.value) || 0) : 0;
     const type = typeEl ? typeEl.value : "원리금";
 
+    // [2026-11-20 추가] 메모줄 '제외' 체크가 켜진 행은 DSR·DTI·신DTI 합산에서 통째로 빠진다.
+    //  · 입력값은 그대로 두고 계산만 건너뜀(체크 해제하면 원래대로 복귀)
+    //  · [2026-11-20 변경] 본건(첫 행)에는 제외 체크박스를 두지 않으므로, 혹시 클래스가 남아 있어도 무시한다.
+    if (index > 0 && row.classList.contains('is-dsr-excluded')) return;
+
     // [연간원리금 직접입력] 구분이 "연간원리금"이면 금액·금리·개월수 대신
     // 입력한 연간 원리금 총액을 그대로 DSR·DTI·신DTI 부담액으로 사용한다.
     // (원금/이자 구분이 없으므로 세 지표 모두 같은 금액을 반영한다)
@@ -530,7 +535,8 @@ function 자동계산() {
         : Math.max((원리금균등_계산대출(amt, combinedRate, fixPostTerm).월상환금액 * 12) - newDtiPrincipalAmt, 0);
 
     // 주담대 건수 — 신DTI는 주담대가 2건 이상일 때만 산정한다.
-    const mortgageLoanCount = [...document.querySelectorAll('#mortgage-inputs .mortgage-row .mort-loan-category')]
+    // [2026-11-20 추가] 계산제외(is-dsr-excluded) 행은 건수에서 빼야 한다.
+    const mortgageLoanCount = [...document.querySelectorAll('#mortgage-inputs .mortgage-row:not(.is-dsr-excluded) .mort-loan-category')]
       .filter(el => el.value === "주담대").length;
     const applyNewDti = mortgageLoanCount >= 2;
 
