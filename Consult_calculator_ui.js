@@ -181,12 +181,14 @@ function getModalPanels() {
     imgModal: document.getElementById("modal-img"),
     textCard: document.getElementById("modal-text-card"),
     scheduleCard: document.getElementById("modal-schedule-card"),
+    // [2026-11-27 추가] 상환방식 비교 팝업
+    scheduleCompareCard: document.getElementById("modal-schedule-compare-card"),
     imageModal: document.getElementById("image-modal"),
   };
 }
 
 function hideOtherModalPanels(panels, panelToKeep) {
-  ['imgModal', 'textCard', 'scheduleCard'].forEach(key => {
+  ['imgModal', 'textCard', 'scheduleCard', 'scheduleCompareCard'].forEach(key => {
     if (key !== panelToKeep && panels[key]) panels[key].style.display = "none";
   });
   const reductionCard = document.getElementById('reduction-recommend-card');
@@ -197,10 +199,257 @@ function openScheduleModal() {
   const panels = getModalPanels();
   hideOtherModalPanels(panels, 'scheduleCard');
 
-  if (typeof generateSchedule === 'function') generateSchedule();
-
+  /* [2026-11-27 수정] 팝업을 먼저 보이게 하고 그 다음 표를 그린다.
+     generateSchedule() 안의 syncScheduleCondBalance()가 "버튼 실제 폭"을 재는데,
+     display:none 상태에서는 모든 폭이 0으로 측정된다.
+     → (이전) generateSchedule() → display:block  이므로 균형추 폭이 0으로 남았다.
+     → (현재) display:block → generateSchedule()  순서로 바꿔 측정이 가능하게 함. */
   if (panels.scheduleCard) panels.scheduleCard.style.display = "block";
   if (panels.imageModal) panels.imageModal.style.display = "flex";
+
+  if (typeof generateSchedule === 'function') generateSchedule();
+}
+
+/* 원리금균등 / 원금균등 버튼 → 그 방식으로 표를 다시 그린다.
+   버튼 활성 표시는 generateSchedule() 안의 syncScheduleTypeButtons()가 맞춘다.
+   본건 행의 실제 상환방식(.mort-type)은 바꾸지 않는다. */
+function setScheduleViewTypeFromButton(type) {
+  if (typeof setScheduleViewType === 'function') setScheduleViewType(type);
+  if (typeof generateSchedule === 'function') generateSchedule();
+}
+
+/* 두 방식의 이자·원금 차이 비교 팝업을 연다. */
+function openScheduleCompareModal() {
+  const panels = getModalPanels();
+  hideOtherModalPanels(panels, 'scheduleCompareCard');
+
+  const compare = typeof buildScheduleComparison === 'function' ? buildScheduleComparison() : null;
+  const infoEl = document.getElementById('schedule-compare-info');
+  const summaryEl = document.getElementById('schedule-compare-summary');
+  const tbody = document.getElementById('schedule-compare-tbody');
+
+  if (!compare) {
+    if (infoEl) infoEl.textContent = '';
+    if (summaryEl) summaryEl.innerHTML = '';
+    if (tbody) tbody.innerHTML = "<tr><td colspan='8' style='text-align:center; padding:20px;'>본건 대출 정보(금액, 금리, 기간)를 정확히 입력해야 비교할 수 있습니다.</td></tr>";
+    if (panels.scheduleCompareCard) panels.scheduleCompareCard.style.display = 'block';
+    if (panels.imageModal) panels.imageModal.style.display = 'flex';
+    return;
+  }
+
+  const { inputs, equal, fixed } = compare;
+  if (infoEl) {
+    infoEl.textContent = `${formatKoreanAmount(inputs.amt)} / ${inputs.rateInputVal}% / ${inputs.term}개월`;
+  }
+
+  const won = (n) => Math.round(n).toLocaleString();
+  /* [2026-11-27 수정] -0 표시 방지.
+     부동소수 오차로 -0.4 같은 값이 생기면 Math.round → -0 이 되어 "-0"으로 보였다.
+     반올림 결과가 0이면 부호를 붙이지 않는다. */
+  const signedWon = (n) => {
+    const r = Math.round(n);
+    if (r === 0) return '0';
+    return (r > 0 ? '+' : '') + r.toLocaleString();
+  };
+  const interestDiff = fixed.totalInterest - equal.totalInterest; // +면 원금균등이 더 많음
+  const payDiff = fixed.totalPay - equal.totalPay;
+  const firstPay = (rows) => rows.length ? (rows[0].principal + rows[0].interest) : 0;
+  const diffClass = (n) => (n < 0 ? 'diff-good' : n > 0 ? 'diff-bad' : '');
+
+  if (summaryEl) {
+    summaryEl.innerHTML = `
+      <table class="schedule-compare-summary-table">
+        <thead>
+          <tr><th>구분</th><th class="compare-head-equal">원리금균등</th><th class="compare-head-fixed">원금균등</th><th>차이(원금−원리금)</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>총 상환액</td><td>${won(equal.totalPay)}</td><td>${won(fixed.totalPay)}</td><td class="${diffClass(payDiff)}">${signedWon(payDiff)}</td></tr>
+          <tr><td>총 원금</td><td>${won(equal.totalPrincipal)}</td><td>${won(fixed.totalPrincipal)}</td><td>${signedWon(fixed.totalPrincipal - equal.totalPrincipal)}</td></tr>
+          <tr><td>총 이자</td><td>${won(equal.totalInterest)}</td><td>${won(fixed.totalInterest)}</td><td class="${diffClass(interestDiff)}">${signedWon(interestDiff)}</td></tr>
+          <tr><td>월 평균</td><td>${won(equal.monthlyAvg)}</td><td>${won(fixed.monthlyAvg)}</td><td>${signedWon(fixed.monthlyAvg - equal.monthlyAvg)}</td></tr>
+          <tr><td>첫 달 상환금</td><td>${won(firstPay(equal.rows))}</td><td>${won(firstPay(fixed.rows))}</td><td>${signedWon(firstPay(fixed.rows) - firstPay(equal.rows))}</td></tr>
+        </tbody>
+      </table>
+    `;
+  }
+
+  if (tbody) {
+    const len = Math.max(equal.rows.length, fixed.rows.length);
+    let html = '';
+    for (let i = 0; i < len; i++) {
+      const e = equal.rows[i];
+      const f = fixed.rows[i];
+      if (!e && !f) break;
+      const diff = (f ? f.interest : 0) - (e ? e.interest : 0);
+      const divider = (i + 1) % 12 === 0 ? ' class="year-divider"' : '';
+      /* [2026-11-27 수정] 라벨과 숫자를 별도 span 으로 내보낸다.
+         (data-l + ::before 방식은 float/overflow 간섭으로 "375,000 원리금 이" 처럼
+          숫자가 라벨보다 앞에 나와 읽기 어려졌다)
+         넓은 화면에서는 라벨 span 을 CSS로 숨겨 기존 표 모양을 그대로 유지한다. */
+      const cell = (label, value) => `<td><span class="cmp-lbl">${label}</span><span class="cmp-val">${value}</span></td>`;
+      html += `<tr${divider}>
+        <td style="text-align:center;">${i + 1}</td>
+        ${cell('원리금 이', e ? won(e.interest) : '-')}
+        ${cell('원리금 원', e ? won(e.principal) : '-')}
+        ${cell('원리금 잔', e ? won(e.balance) : '-')}
+        ${cell('원금 이', f ? won(f.interest) : '-')}
+        ${cell('원금 원', f ? won(f.principal) : '-')}
+        ${cell('원금 잔', f ? won(f.balance) : '-')}
+        ${cell('이자차이', signedWon(diff))}
+      </tr>`;
+    }
+    tbody.innerHTML = html || "<tr><td colspan='8' style='text-align:center; padding:20px;'>표시할 내역이 없습니다.</td></tr>";
+  }
+
+  /* [2026-11-27 추가] 카드형·간추림 보기 데이터도 함께 렌더링한다.
+     전환할 때마다 다시 계산하지 않고, 한 번 계산한 비교 데이터를 같이 보관한다. */
+  setCompareView(__scheduleCompareView || 'table', compare);
+
+  if (panels.scheduleCompareCard) panels.scheduleCompareCard.style.display = 'block';
+  if (panels.imageModal) panels.imageModal.style.display = 'flex';
+}
+
+/* ── [2026-11-27 추가] 비교 팝업 보기 방식 (표 / 카드 / 간추림) ──
+   같은 비교 데이터를 서로 다른 시각적 형태로 보여준다.
+   선택한 방식은 localStorage에 기억해 다음에 열 때 그대로 보인다. */
+const SCHEDULE_COMPARE_VIEW_KEY = 'CONSULT_scheduleCompareView';
+let __scheduleCompareView = consultLocalStorage.getItem(SCHEDULE_COMPARE_VIEW_KEY) || 'table';
+let __lastCompareData = null;
+
+function setCompareViewFromButton(view) {
+  setCompareView(view, __lastCompareData);
+}
+
+function setCompareView(view, compare) {
+  /* [2026-11-27 재변경] "간추림(key)" 보기 버튼·화면을 제거했다.
+     예전에 간추림을 선택해 둔 브라우저가 그대로면 빈 화면이 되므로,
+     저장된 값이 key 이면 table 로 되돌린다. */
+  const valid = ['table', 'card'];
+  const next = valid.includes(view) ? view : 'table';
+  __scheduleCompareView = next;
+  consultLocalStorage.setItem(SCHEDULE_COMPARE_VIEW_KEY, next);
+  if (compare) __lastCompareData = compare;
+
+  // 버튼 활성 표시
+  document.querySelectorAll('#compare-view-group .schedule-seg-btn').forEach(btn => {
+    const isActive = btn.dataset.compareView === next;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', String(isActive));
+  });
+
+  // 패널 표시 전환 (key 패널은 제거되어 없을 수 있으므로 있는 것만 처리)
+  document.querySelectorAll('#modal-schedule-compare-card [data-compare-pane]').forEach(pane => {
+    pane.hidden = pane.dataset.comparePane !== next;
+  });
+
+  if (!__lastCompareData) return;
+  try {
+    if (next === 'card') renderCompareCards(__lastCompareData);
+  } catch (e) {
+    console.warn('[비교] 화면 그리기 실패:', e);
+  }
+}
+
+/* (2) 카드형: 한 회차 = 카드 한 장. 두 방식을 위·아래로 쌓아 모바일에서 읽기 쉽다. */
+function renderCompareCards(compare) {
+  const host = document.getElementById('schedule-compare-cards-body');
+  if (!host) return;
+  const { equal, fixed } = compare;
+  const won = (n) => Math.round(n).toLocaleString();
+  const len = Math.max(equal.rows.length, fixed.rows.length);
+  const html = [];
+
+  for (let i = 0; i < len; i++) {
+    const e = equal.rows[i];
+    const f = fixed.rows[i];
+    if (!e && !f) break;
+    const diff = (f ? f.interest : 0) - (e ? e.interest : 0);
+    const diffCls = diff < 0 ? 'diff-good' : diff > 0 ? 'diff-bad' : '';
+    const yearTag = (i + 1) % 12 === 0 ? '<span class="cmp-card-year">년</span>' : '';
+    // 두 방식의 잔액을 막대로 비교 (잔액이 클수록 이자가 많다)
+    const maxBal = Math.max(e ? e.balance : 0, f ? f.balance : 0, 1);
+    const ePct = e ? Math.round((e.balance / maxBal) * 100) : 0;
+    const fPct = f ? Math.round((f.balance / maxBal) * 100) : 0;
+
+    html.push(`
+      <div class="cmp-card">
+        <div class="cmp-card-head">
+          <span class="cmp-card-no">${i + 1}<small>회</small></span>${yearTag}
+          <span class="cmp-card-diff ${diffCls}">이자차이 ${diff > 0 ? '+' : ''}${won(diff)}</span>
+        </div>
+        <div class="cmp-card-row cmp-card-equal">
+          <span class="cmp-card-tag">원리금</span>
+          <span class="cmp-card-v"><i>이자</i>${e ? won(e.interest) : '-'}</span>
+          <span class="cmp-card-v"><i>원금</i>${e ? won(e.principal) : '-'}</span>
+          <span class="cmp-card-v"><i>잔액</i>${e ? won(e.balance) : '-'}</span>
+        </div>
+        <div class="cmp-card-bar cmp-card-bar-equal"><span style="width:${ePct}%"></span></div>
+        <div class="cmp-card-row cmp-card-fixed">
+          <span class="cmp-card-tag">원금</span>
+          <span class="cmp-card-v"><i>이자</i>${f ? won(f.interest) : '-'}</span>
+          <span class="cmp-card-v"><i>원금</i>${f ? won(f.principal) : '-'}</span>
+          <span class="cmp-card-v"><i>잔액</i>${f ? won(f.balance) : '-'}</span>
+        </div>
+        <div class="cmp-card-bar cmp-card-bar-fixed"><span style="width:${fPct}%"></span></div>
+      </div>`);
+  }
+
+  host.innerHTML = html.join('') || '<p class="schedule-compare-note">표시할 내역이 없습니다.</p>';
+}
+
+/* (3) 간추림: 전체 개월을 다 나열하지 않고 주요 시점만 보여준다.
+   처음 부분은 상환 초기 구조(이자 비중이 가장 큰 구간)를 보는 게 중요하고,
+   종반 잔액은 1년 단위로만 봐도 충분하므로 “1·6·12개월 + 이후 12개월 단위 + 마지막”로 비튼다. */
+function renderCompareKey(compare) {
+  const host = document.getElementById('schedule-compare-key-body');
+  if (!host) return;
+  const { equal, fixed, inputs } = compare;
+  const won = (n) => Math.round(n).toLocaleString();
+  const len = Math.max(equal.rows.length, fixed.rows.length);
+  if (!len) { host.innerHTML = '<p class="schedule-compare-note">표시할 내역이 없습니다.</p>'; return; }
+
+  // 보여줄 시점(1-based 회차) 모음
+  const picks = new Set();
+  [1, 2, 3, 6].forEach(m => { if (m <= len) picks.add(m); });
+  for (let m = 12; m <= len; m += 12) picks.add(m);
+  picks.add(len);
+  const months = [...picks].sort((a, b) => a - b);
+
+  // 이자 최대값 (막대 스케일 기준)
+  let maxInterest = 1;
+  months.forEach(m => {
+    const e = equal.rows[m - 1], f = fixed.rows[m - 1];
+    maxInterest = Math.max(maxInterest, e ? e.interest : 0, f ? f.interest : 0);
+  });
+
+  const rows = months.map(m => {
+    const e = equal.rows[m - 1];
+    const f = fixed.rows[m - 1];
+    const eInt = e ? e.interest : 0;
+    const fInt = f ? f.interest : 0;
+    const eW = Math.round((eInt / maxInterest) * 100);
+    const fW = Math.round((fInt / maxInterest) * 100);
+    const diff = fInt - eInt;
+    const cls = diff < 0 ? 'diff-good' : diff > 0 ? 'diff-bad' : '';
+    const label = m % 12 === 0 ? `${m / 12}년` : `${m}개월`;
+    return `
+      <div class="cmp-key-row">
+        <div class="cmp-key-label">${label}<small>${m}회</small></div>
+        <div class="cmp-key-bars">
+          <div class="cmp-key-bar-line"><b>원리금</b><span class="cmp-key-bar cmp-bar-equal"><i style="width:${eW}%"></i></span><em>${won(eInt)}</em></div>
+          <div class="cmp-key-bar-line"><b>원금</b><span class="cmp-key-bar cmp-bar-fixed"><i style="width:${fW}%"></i></span><em>${won(fInt)}</em></div>
+        </div>
+        <div class="cmp-key-diff ${cls}">${diff > 0 ? '+' : ''}${won(diff)}</div>
+      </div>`;
+  }).join('');
+
+  host.innerHTML = `
+    <div class="cmp-key-head">
+      <span>회차</span><span>월 이자 비교 (막대가 길수록 이자가 많음)</span><span>차이</span>
+    </div>
+    ${rows}
+    <p class="schedule-compare-note">※ 총 이자: 원리금균등 ${won(equal.totalInterest)}원 · 원금균등 ${won(fixed.totalInterest)}원 — 원금균등이 ${won(equal.totalInterest - fixed.totalInterest)}원 적습니다.</p>
+  `;
 }
 
 function openImageModal(imageSrc) {
@@ -1354,6 +1603,58 @@ function clearFirstRowCategoryRateStore() {
   });
   // 예전 형식(프로필 묶음)도 함께 비운다.
   consultLocalStorage.removeItem(FIRST_ROW_PROFILE_VALUES_KEY);
+  clearFirstRowRateRestoreLock();
+}
+
+/* ── 초기화 직후 "기본값 복원" 잠금 (2026-11-24 추가) ──
+   선택초기화()는 본건 행의 금리·ST금리·개월수를 빈값으로 만든 뒤,
+   DSR_propertyLoanType/CONSULT_housingStatus 를 쓰고 consultLoanTypeChanged·
+   housingStatusChanged 이벤트를 발생시킨다. 그 리스너들이
+   applyConsultCachedRateToFirstRow() 를 부르는데, 저장소를 지운 상태라
+   "신한은행 캐시 금리표(예: 5.38 / 4.94)"와 하드코딩 기본값(3 / 360)으로
+   칸이 다시 채워지던 원인이었다.
+
+   그래서 초기화 직후 한 번만 실행되는 리스너(가장 나중에 등록 = 마지막 실행)에서
+   잠금을 끄고, 잠금이 켜져 있는 동안 applyConsultCachedRateToFirstRow() 는
+   아무 값도 쓰지 않는다. */
+let __suppressFirstRowRateDefaults = false;
+
+function isFirstRowRateDefaultSuppressed() { return __suppressFirstRowRateDefaults; }
+
+function clearFirstRowRateRestoreLock() { __suppressFirstRowRateDefaults = false; }
+
+/* 초기화에서 확정한 기본값으로 본건 행의 ST금리·개월수를 채운다.
+   [2026-11-24 확정] 초기화 후에는 "저장된 기본값(DEFAULT_FIRST_ROW_DATA)"만 사용한다.
+    · ST금리 → 6M: sixMonthStRate(구버전 stRate) / 5Y(2Y): fiveYearStRate
+    · 개월수 → 6M: sixMonthTerm(구버전 term)  / 5Y(2Y): fiveYearTerm
+    · 금리 칸(.mort-rate)은 건드리지 않는다(초기화 후 빈값 유지).
+    · 기본값이 저장되어 있지 않으면 지금처럼 빈값 그대로 둔다(캐시 금리·3/360 하드코딩 금지). */
+function applyDefaultStRateAndTermOnReset(row) {
+  if (!row) return;
+  const savedData = getStoredJson("DEFAULT_FIRST_ROW_DATA");
+  if (!savedData) return;
+
+  const profile = row.querySelector('.mort-default-profile')?.value
+    || row.querySelector('.mort-default-switch')?.dataset.profile
+    || '6M';
+  const values = getDefaultProfileValues(profile, savedData);
+
+  const stRateInput = row.querySelector('.mort-st-rate');
+  const termInput = row.querySelector('.mort-term');
+  const prevSt = stRateInput ? stRateInput.value : '';
+  const prevTerm = termInput ? termInput.value : '';
+
+  const assign = (input, value) => {
+    if (!input) return;
+    input.value = (value === undefined || value === null) ? '' : String(value).trim();
+  };
+
+  assign(stRateInput, values.stRate);
+  assign(termInput, values.term);
+
+  // 레이아웃·서식 계산이 input 이벤트를 기대하므로, 값이 바뀐 칸만 알린다.
+  if (stRateInput && stRateInput.value !== prevSt) stRateInput.dispatchEvent(new Event('input', { bubbles: true }));
+  if (termInput && termInput.value !== prevTerm) termInput.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 /* 구분별 상환방식 기억 (2026-11-11 추가)
@@ -1724,6 +2025,9 @@ function updateLoanCategory(select) {
     saveCategoryInputs(row, prevCategory);
   }
   if (categoryInput) categoryInput.value = select.value;
+  // [2026-11-24 추가] 사용자가 직접 구분을 바꿨으므로 초기화 직후 잠금은 풀어 둔다
+  //  (잠금이 남아 있으면 이후 기본값 적용이 계속 막힌다).
+  clearFirstRowRateRestoreLock();
   // 구분별 색상 팔레트용 속성 동기화
   select.dataset.cat = select.value;
   applyAnnualRepaymentMode(row);
@@ -1890,8 +2194,9 @@ function getFirstRowProfileValues() {
 
 /* 본건 행의 금리·ST금리 저장 키를 구분·프로필로 만든다.
    · 전세대·원리금 → 프로필(6M/2Y)과 무관하게 구분별 하나의 키
-   · 그 외(주담대 등) → 주담대_6M / 주담대_2Y 로 프로필별 분리
-   [2026-11-11 추가] 원리금도 주담대와 섮이지 않게 전용 키를 쓴다. */
+   · 주담대 → 주담대_6M / 주담대_2Y 로 프로필별 분리 (6M·5Y 입력값이 서로 덮어쓰지 않음)
+   [2026-11-11 추가] 원리금도 주담대와 섮이지 않게 전용 키를 쓴다.
+   [2026-11-24 보강] 프로필 값을 읽는 순서를 명시(saveFirstRowProfileValues → currentFirstRowProfile) */
 function firstRowRateStorageSuffix(row) {
   const category = row?.querySelector('.mort-loan-category')?.value || '주담대';
   if (category === '전세대') return '전세대';
@@ -1929,6 +2234,17 @@ function setFirstRowRate(row, value) {
   consultLocalStorage.setItem(firstRowRateKey(row), value == null ? '' : String(value));
 }
 
+/* [2026-11-24 추가] 지금 화면에 표시 중인 본건 행의 금리 프로필 값('6M' | '2Y').
+   저장 키(firstRowRateStorageSuffix)와 같은 규칙으로 정규화해 돌려준다.
+   · 전세는 5Y 대신 2Y 를 쓰므로 어떤 경로에서 저장하든 2Y 로 맞춘다. */
+function currentFirstRowProfile(row) {
+  if (!row) return '6M';
+  const raw = row.querySelector('.mort-default-profile')?.value
+    || row.querySelector('.mort-default-switch')?.dataset.profile
+    || '6M';
+  return (raw === '5Y' || raw === '2Y') ? '2Y' : '6M';
+}
+
 /* ── 원리금 전용 개월수 저장소 (2026-11-11 추가) ──
    원리금 구분의 금리·ST금리는 firstRowRateKey/firstRowStRateKey 가
    '원리금' 접미사로 이미 분리해 둔다. 개월수도 같은 방식으로 분리한다. */
@@ -1962,7 +2278,10 @@ function syncFirstRowTerm(row) {
   } else if (category === '원리금' || category === '전세대' || category === '이자만') {
     next = '';
   } else {
-    return; // 담보는 기존 기본값 로직을 그대로 둔다.
+    // [2026-11-24 변경] 주담대(담보)도 기존 로직에 맡기지 않고, 이 프로필(6M/5Y)
+    //  전용 저장소가 비어 있으면 빈값으로 맞춘다.
+    //  → 6M에서 입력한 개월수가 5Y 화면에 그대로 남는 일이 없다.
+    next = '';
   }
   if (termInput.value === next) return;
   termInput.value = next;
@@ -2070,13 +2389,18 @@ function saveFirstRowProfileValues(row, profile) {
   const rateInput = row.querySelector('.mort-rate');
   const stRateInput = row.querySelector('.mort-st-rate');
   const termInput = row.querySelector('.mort-term');
+  // [2026-11-24 추가] 저장 키 접미사는 반드시 "저장 대상 프로필" 기준으로 만들어야 한다.
+  //  (주담대 6M 입력값이 5Y 전환 순간까지 dataset.profile 에 남아 있으면
+  //   6M 값이 주담대_2Y 키로 저장되어 5Y 입력값을 덮어쓴다)
+  //  전세는 5Y 대신 2Y 를 쓰므로 5Y 도 2Y 로 정규화한다(키 규칙과 동일).
+  const storageProfile = (profile === '5Y' || profile === '2Y') ? '2Y' : '6M';
   // [2026-11-11 변경] 원리금 구분은 전용 저장소(DSR_firstRowRate_원리금 등)만 쓴다.
   //  공용 프로필 저장소(FIRST_ROW_PROFILE_VALUES_KEY)에도 함께 쓰면,
   //  초기화로 주담대로 돌아왔을 때 원리금에서 입력한 금리가 다시 읽혀 표시된다.
   const isWongumRow = (row.querySelector('.mort-loan-category')?.value || '') === '원리금';
   if (!isWongumRow) {
     const all = getFirstRowProfileValues();
-    all[profile] = {
+    all[storageProfile] = {
       rate: rateInput ? rateInput.value : '',
       stRate: stRateInput ? stRateInput.value : '',
       term: termInput ? termInput.value : ''
@@ -2091,6 +2415,19 @@ function saveFirstRowProfileValues(row, profile) {
   //  이때 화면 값은 이전 구분의 값일 수 있어 엉뚱한 구분 키로 저장된다.
   const rowCategory = row.querySelector('.mort-loan-category')?.value || '';
   if (__activeCategory && rowCategory && __activeCategory !== rowCategory) return;
+
+  /* [2026-11-24 추가] 주담대는 "입력한 순간"에 6M/5Y 전용 키로 바로 저장한다.
+     예전에는 전환 버튼(onclick)에서만 저장해서, 새로고침·화면 이동 전에
+     입력한 값이 키에 남지 않는 경우가 있었다. 이제 입력 즉시 키가 갱신된다.
+     (키 문자열은 storageProfile 로 직접 만든다 - 위 주석 참고) */
+  const isDamBo = !(rowCategory === '전세대' || rowCategory === '원리금' || rowCategory === '이자만');
+  if (isDamBo) {
+    consultLocalStorage.setItem(`${FIRST_ROW_ST_RATE_KEY_PREFIX}주담대_${storageProfile}`, stRateInput ? stRateInput.value : '');
+    consultLocalStorage.setItem(`${FIRST_ROW_RATE_KEY_PREFIX}주담대_${storageProfile}`, rateInput ? rateInput.value : '');
+    consultLocalStorage.setItem(`${FIRST_ROW_TERM_KEY_PREFIX}주담대_${storageProfile}`, termInput ? termInput.value : '');
+    return;
+  }
+
   if (stRateInput) setFirstRowStRate(row, stRateInput.value);
   if (rateInput) setFirstRowRate(row, rateInput.value);
   if (termInput) setFirstRowTerm(row, termInput.value);
@@ -2105,9 +2442,29 @@ function applyDefaultProfileToRow(row, profile) {
   const termInput = row.querySelector('.mort-term');
   const profileInput = row.querySelector('.mort-default-profile');
 
+  /* [2026-11-24 추가] 프로필을 먼저 화면에 확정한다.
+     아래에서 값을 넣을 때 input 이벤트가 발생하면 saveFirstRowProfileValues 가 실행되고,
+     그 함수는 currentFirstRowProfile() 값으로 저장 키(주담대_6M / 주담대_2Y)를 정한다.
+     프로필을 나중에 바꾸면 "새 프로필 값을 이전 프로필 키에 저장"하는 사고가 난다. */
+  if (profileInput) profileInput.value = profile;
+
+  const profileSelect = row.querySelector('.mort-default-switch');
+  if (profileSelect) {
+    const isJeonseProfile = consultLocalStorage.getItem('DSR_propertyLoanType') === '전세';
+    const secondProfile = isJeonseProfile ? '2Y' : '5Y';
+    profileSelect.dataset.profile = profile === '5Y' && isJeonseProfile ? '2Y' : profile;
+    profileSelect.classList.toggle('active', profileSelect.dataset.profile === secondProfile);
+    profileSelect.querySelectorAll('.switch-label').forEach(label => {
+      const labelValue = label.textContent.trim();
+      const isActive = (profile === '5Y' || profile === '2Y') ? labelValue === (profile === '2Y' ? '2Y' : '5Y') : labelValue === '6M';
+      label.classList.toggle('active', isActive);
+    });
+  }
+
   // 이 프로필에서 사용자가 직접 입력해 둔 값이 있으면 그것을 우선 적용한다.
   // (없을 때만 기본값 설정 팝업의 값으로 채운다)
-  const userValues = getFirstRowProfileValues()[profile] || null;
+  const profileKey = (profile === '5Y' || profile === '2Y') ? '2Y' : '6M';
+  const userValues = getFirstRowProfileValues()[profileKey] || null;
   const pick = (userValue, defaultValue) => {
     if (userValue !== undefined && userValue !== null && String(userValue).trim() !== '') return userValue;
     return defaultValue;
@@ -2124,20 +2481,6 @@ function applyDefaultProfileToRow(row, profile) {
   if (termInput) {
     const v = pick(userValues?.term, values.term);
     if (v !== '') termInput.value = v;
-  }
-  if (profileInput) profileInput.value = profile;
-
-  const profileSelect = row.querySelector('.mort-default-switch');
-  if (profileSelect) {
-    const isJeonseProfile = consultLocalStorage.getItem('DSR_propertyLoanType') === '전세';
-    const secondProfile = isJeonseProfile ? '2Y' : '5Y';
-    profileSelect.dataset.profile = profile === '5Y' && isJeonseProfile ? '2Y' : profile;
-    profileSelect.classList.toggle('active', profileSelect.dataset.profile === secondProfile);
-    profileSelect.querySelectorAll('.switch-label').forEach(label => {
-      const labelValue = label.textContent.trim();
-      const isActive = (profile === '5Y' || profile === '2Y') ? labelValue === (profile === '2Y' ? '2Y' : '5Y') : labelValue === '6M';
-      label.classList.toggle('active', isActive);
-    });
   }
 
   if (rateInput || stRateInput || termInput) {
@@ -2247,6 +2590,8 @@ function bindMortgageRowEvents(row) {
       profileSelect.classList.toggle('active', nextProfile === secondProfile);
       // 사용자가 직접 전환을 눌렀으니 기본값 적용을 허용한다(복원 직후 잠금 해제).
       __dsrRestoredFromStorage = false;
+      // [2026-11-24 추가] 초기화 직후 잠금(__suppressFirstRowRateDefaults)은 사용자 직접 전환에는 적용하지 않는다.
+      clearFirstRowRateRestoreLock();
       applyDefaultProfileToRow(row, nextProfile);
       if (typeof saveDSRInputs === 'function') saveDSRInputs();
       // [2026-11-20 추가] 새 프로필의 금리·기간으로 연간 원리금도 다시 계산한다.
@@ -3682,6 +4027,11 @@ function 소득1초기화() {
 
 function 선택초기화() {
 
+  /* [2026-11-24 추가] 초기화가 끝날 때까지 본건 금리·ST금리·개월수의
+     "캐시 금리/하드코딩 기본값 자동 적용"을 막는다(아래 finally에서 해제 가능).
+     실제 해제는 이 함수 끝의 setTimeout으로 한 번만 한다. */
+  __suppressFirstRowRateDefaults = true;
+
   소득1초기화();
 
   // "소득 추가"로 늘어난 소득2 이후 행은 모두 제거하고 소득1만 남긴다.
@@ -3714,10 +4064,12 @@ function 선택초기화() {
     const mortAnnual = firstRow.querySelector('.mort-annual');
     if (mortAnnual) mortAnnual.value = '';
 
-    // [2026-11-17 재변경] 초기화는 "화면을 빈 상태로 되돌리기"다.
-    //  · 금리·ST금리·기간: 모두 빈값
-    //    (예전에는 ST금리 3%/1.5%, 기간 360을 기본값으로 채웠는데, 초기화 후에도
-    //     값이 남아 있으면 "초기화가 안 된 것"처럼 보였다)
+    // [2026-11-24 재변경] 초기화 기본값 확정 (Q1-B / Q2-A)
+    //  · 금리(.mort-rate): 빈값 유지
+    //  · ST금리·개월수: 저장된 기본값(DEFAULT_FIRST_ROW_DATA)으로 복원
+    //  · 기본값이 저장되어 있지 않으면 빈값 유지
+    //    (예전에 3%/1.5%, 360을 하드코딩해 채우거나, 신한은행 캐시 금리표로
+    //     되살리던 동작은 제거됐다 - 5.38/4.94가 남던 원인)
     const rateInput = firstRow.querySelector('.mort-rate');
     if (rateInput) rateInput.value = '';
 
@@ -3891,8 +4243,29 @@ function 선택초기화() {
     });
   }
 
-  // [2026-11-20 추가] 초기화로 금액·금리·개월수가 비었으므로 연간 원리금 버튼도 '-' 상태로 맞춘다.
+  // [2026-11-24 추가] 초기화로 금액·금리·개월수가 바뀌었으므로 연간 원리금 버튼도 다시 맞췄다.
   updateMortgageReductionButtons();
+
+  /* [2026-11-24 추가] 저장된 기본값(ST금리·개월수) 복원과 자동적용 잠금 해제.
+     위의 consultLoanTypeChanged/housingStatusChanged 리스너는 setTimeout(…, 0)로 예약되는데,
+     이 함수도 setTimeout(…, 0)이므로 같은 타이머 큐에서 "나중에 등록된 것"이 나중에 실행된다.
+     (리스너들은 이 스크립트가 먼저 파싱될 때 등록되므로 순서상 항상 뒤에 온다)
+     → 그 사이에 applyConsultCachedRateToFirstRow() 가 돌면 캐시 금리(5.38/4.94)가
+       되살아나므로, 잠금은 이 시점에 풀고 기본값만 직접 채운다. */
+  const resetRowForDefaults = document.querySelector('#mortgage-inputs .mortgage-row.first-row');
+  setTimeout(() => {
+    try {
+      // 레이아웃 전환 단계에서 다시 채워졌을 수 있으므로 여기서 한 번 더 비운다.
+      if (resetRowForDefaults) {
+        const rateEl = resetRowForDefaults.querySelector('.mort-rate');
+        if (rateEl) rateEl.value = '';
+        applyDefaultStRateAndTermOnReset(resetRowForDefaults);
+      }
+    } finally {
+      clearFirstRowRateRestoreLock();
+      if (typeof 자동계산 === 'function') 자동계산();
+    }
+  }, 0);
 
   showBubble("입력 내용이 초기화되었습니다.");
 }
@@ -6824,6 +7197,14 @@ function applyConsultCachedRateToFirstRow() {
   // (사용자가 직접 입력한 본건 금리·ST금리·기간이 기본값으로 되돌아가던 원인)
   // 기본값은 사용자가 [6M/5Y 전환] 버튼을 누르거나 구분(담보/전세)을 바꿀 때만 적용된다.
   if (isDsrRestoring() || isDsrRestoredFromStorage()) return;
+
+  /* [2026-11-24 추가] 초기화 직후에는 아무 값도 채우지 않는다.
+     초기화는 금리·ST금리·개월수를 빈값으로 되돌린 뒤 이벤트를 발생시키므로,
+     여기서 막지 않으면 캐시 금리표(5.38/4.94)와 3/360 이 다시 채워진다.
+     (초기화 쪽에서 저장된 기본값으로 ST금리·개월수를 채우는 것은 별도 함수 담당)
+     [6M/5Y 전환] 버튼도 이 함수를 부르므로, 전환(applyDefaultProfileToRow) 경로에서는
+     잠금 플래그를 끈 뒤 부른다. */
+  if (isFirstRowRateDefaultSuppressed()) return;
 
   const loanType = consultLocalStorage.getItem('DSR_propertyLoanType') || '담보';
   const housingStatus = consultLocalStorage.getItem('CONSULT_housingStatus') || '무주택';

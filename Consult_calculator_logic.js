@@ -137,8 +137,9 @@ function updateScheduleLoanInfo(amtText, rateText, termText, typeText) {
     infoEl.textContent = "";
     return;
   }
-            // 대출정보 표시    대출금액 / 금리 / 기간 / 상환방식
-  infoEl.textContent = `${amtText} / ${rateText} / ${termText} / ${typeText}`;
+            // 대출정보 표시    대출금액 / 금리 / 기간
+  // [2026-11-27 변경] 상환방식은 이 텍스트에서 뺐다(팝업 하단의 상환방식 버튼이 표시한다).
+  infoEl.textContent = `${amtText} / ${rateText} / ${termText}`;
 }
 
 /* 상환 스케줄 표 한 행(<tr>)을 생성한다. 만기/원리금/원금 세 가지 방식 모두
@@ -156,55 +157,33 @@ function buildScheduleRow(i, principal, interest, balance, term) {
       </tr>`;
 }
 
-function generateSchedule() {
-  const tbody = document.getElementById("schedule-tbody");
-  if (!tbody) return;
-  tbody.innerHTML = "";
-
-  const firstRow = document.querySelector('#mortgage-inputs .mortgage-row');
-  if (!firstRow) { updateScheduleLoanInfo(); return; }
-
-  const rateInputVal = firstRow.querySelector('.mort-rate').value;
-  const amt = parseFloat(firstRow.querySelector('.mort-amt').value.replace(/,/g, '')) || 0;
+/* 본건 행에서 스케줄 계산에 필요한 값을 읽는다.
+   generateSchedule()에서만 쓰던 입력 해석을 별도 함수로 뺐다
+   → 스케줄 본표와 비교 팝업이 같은 값으로 계산하게 한다(수식은 그대로). */
+function readFirstRowScheduleInputs(row) {
+  if (!row) return null;
+  const rateInputVal = row.querySelector('.mort-rate')?.value || '';
+  const amt = parseFloat((row.querySelector('.mort-amt')?.value || '').replace(/,/g, '')) || 0;
   const pureRate = parseFloat(rateInputVal) / 100 || 0;
-  const term = parseInt(firstRow.querySelector('.mort-term').value) || 0;
-  const type = firstRow.querySelector('.mort-type').value;
-  const typeLabelMap = { "만기": "만기일시", "원리금": "원리금균등", "원금": "원금균등" };
+  const term = parseInt(row.querySelector('.mort-term')?.value) || 0;
+  const type = row.querySelector('.mort-type')?.value || '';
+  const { graceTerm, postTerm } = getGraceAdjustedTerm(row, term);
+  return { rateInputVal, amt, pureRate, term, type, graceTerm, postTerm };
+}
 
-  const { graceTerm, postTerm } = getGraceAdjustedTerm(firstRow, term);
+/* 주어진 입력값으로 월별 상환 내역을 "배열"로 계산한다.
+   만기 / 원리금 / 원금 세 방식 모두 월상환금액 = 원금 + 이자 이다.
 
-  // 본건 구분이 "연간원리금"이면 금액·금리·기간이 없으므로 스케줄을 만들 수 없다.
-  const firstCategory = firstRow.querySelector('.mort-loan-category')?.value || '';
-  if (firstCategory === '연간원리금') {
-    const annualEl = firstRow.querySelector('.mort-annual');
-    const annualAmt = annualEl ? (parseFloat(annualEl.value.replace(/,/g, '')) || 0) : 0;
-    tbody.innerHTML = `<tr><td colspan='5' style='text-align:center; padding:20px;'>연간원리금 직접입력 모드입니다.<br>연간 원리금 ${annualAmt > 0 ? formatKoreanAmount(annualAmt) : '(미입력)'} / 월 평균 ${annualAmt > 0 ? formatKoreanAmount(Math.round(annualAmt / 12)) : '-'}</td></tr>`;
-    updateScheduleLoanInfo(
-      annualAmt > 0 ? formatKoreanAmount(annualAmt) : '',
-      '연간원리금',
-      '직접입력',
-      '월할계산'
-    );
-    return;
-  }
-
-  if (amt <= 0 || term <= 0 || pureRate <= 0) {
-    tbody.innerHTML = "<tr><td colspan='5' style='text-align:center; padding:20px;'>본건 대출 정보(금액, 금리, 기간)를 정확히 입력해주세요.</td></tr>";
-    updateScheduleLoanInfo();
-    return;
-  }
-
-  updateScheduleLoanInfo(
-    formatKoreanAmount(amt),
-    `${rateInputVal}%`,
-    `${term}개월`,
-    typeLabelMap[type] || type
-  );
+   ⚠️ 이 함수의 수식은 generateSchedule()에 있던 것을 그대로 옮긴 것이다.
+      CLAUDE.md 10-B(DSR/DTI 절대식)와 별개이지만, 스케줄 금액도 화면에 그대로
+      노출되므로 임의로 바꾸지 않는다. */
+function buildAmortizationRows({ amt, pureRate, term, type, graceTerm, postTerm }) {
+  const rows = [];
+  if (!(amt > 0) || !(term > 0)) return rows;
 
   let balance = amt;
   const mRate = pureRate / 12;
-  let html = "";
-  
+
   if (type === "만기") {
     const mPay = balance * mRate;
     for (let i = 1; i <= term; i++) {
@@ -212,11 +191,10 @@ function generateSchedule() {
       const interest = mPay;
       if (i === term) principal = balance;
       balance -= principal;
-
-      html += buildScheduleRow(i, principal, interest, balance, term);
+      rows.push({ i, principal, interest, balance });
     }
   } else if (type === "원리금") {
-    let mPayPost = amt * mRate / (1 - Math.pow(1 + mRate, -postTerm));
+    const mPayPost = mRate > 0 ? amt * mRate / (1 - Math.pow(1 + mRate, -postTerm)) : amt / postTerm;
     for (let i = 1; i <= term; i++) {
       const interest = balance * mRate;
       let principal = 0;
@@ -230,8 +208,7 @@ function generateSchedule() {
 
       balance -= principal;
       if (balance < 0) balance = 0;
-
-      html += buildScheduleRow(i, principal, interest, balance, term);
+      rows.push({ i, principal, interest, balance });
     }
   } else if (type === "원금") {
     const fixedPrincipal = amt / postTerm;
@@ -246,12 +223,196 @@ function generateSchedule() {
 
       balance -= principal;
       if (balance < 0) balance = 0;
-
-      html += buildScheduleRow(i, principal, interest, balance, term);
+      rows.push({ i, principal, interest, balance });
     }
   }
 
-  tbody.innerHTML = html;
+  return rows;
+}
+
+function generateSchedule() {
+  const tbody = document.getElementById("schedule-tbody");
+  if (!tbody) return;
+  tbody.innerHTML = "";
+
+  const firstRow = document.querySelector('#mortgage-inputs .mortgage-row');
+  if (!firstRow) { updateScheduleLoanInfo(); return; }
+
+  const typeLabelMap = { "만기": "만기일시", "원리금": "원리금균등", "원금": "원금균등" };
+  const inputs = readFirstRowScheduleInputs(firstRow);
+  const { rateInputVal, amt, pureRate, term, type, graceTerm, postTerm } = inputs;
+
+  // 본건 구분이 "연간원리금"이면 금액·금리·기간이 없으므로 스케줄을 만들 수 없다.
+  const firstCategory = firstRow.querySelector('.mort-loan-category')?.value || '';
+  if (firstCategory === '연간원리금') {
+    const annualEl = firstRow.querySelector('.mort-annual');
+    const annualAmt = annualEl ? (parseFloat(annualEl.value.replace(/,/g, '')) || 0) : 0;
+    tbody.innerHTML = `<tr><td colspan='5' style='text-align:center; padding:20px;'>연간원리금 직접입력 모드입니다.<br>연간 원리금 ${annualAmt > 0 ? formatKoreanAmount(annualAmt) : '(미입력)'} / 월 평균 ${annualAmt > 0 ? formatKoreanAmount(Math.round(annualAmt / 12)) : '-'}</td></tr>`;
+    updateScheduleLoanInfo(
+      annualAmt > 0 ? formatKoreanAmount(annualAmt) : '',
+      '연간원리금',
+      '직접입력',
+      '월할계산'
+    );
+    syncScheduleTypeButtons(firstRow, type);
+    return;
+  }
+
+  if (amt <= 0 || term <= 0 || pureRate <= 0) {
+    tbody.innerHTML = "<tr><td colspan='5' style='text-align:center; padding:20px;'>본건 대출 정보(금액, 금리, 기간)를 정확히 입력해주세요.</td></tr>";
+    updateScheduleLoanInfo();
+    syncScheduleTypeButtons(firstRow, type);
+    return;
+  }
+
+  updateScheduleLoanInfo(
+    formatKoreanAmount(amt),
+    `${rateInputVal}%`,
+    `${term}개월`,
+    typeLabelMap[type] || type
+  );
+  syncScheduleTypeButtons(firstRow, type);
+
+  /* [2026-11-27 추가] 팝업의 상환방식 버튼이 "보기 방식"을 고르고 있으면 그 방식으로 그린다.
+     고른 적이 없으면 본건 행의 실제 상환방식을 그대로 쓴다. */
+  const viewType = getScheduleViewType(firstRow, type, '원리금');
+
+  const rows = buildAmortizationRows({ amt, pureRate, term, type: viewType, graceTerm, postTerm });
+  tbody.innerHTML = buildCondensedScheduleHtml(rows, term);
+}
+
+/* ── [2026-11-27 추가] 상환 스케줄표 "간추림" 표시 ──
+
+   전체 회차를 다 나열하면 360행이 되어 읽기 어렵다.
+   중요한 시점만 남겨 보여준다:
+     · 1·2·3·6개월 (상환 초기 — 이자 비중이 가장 높은 구간)
+     · 이후 1년(12)·2년(24)·3년(36)… 단위
+     · 마지막 회차(만기 잔액 0 확인용)
+
+   ⚠️ 계산은 그대로 전부 하고(buildAmortizationRows), "보여주는 행만" 골라낸다.
+      합계·이자 계산에는 영향을 주지 않는다.
+
+   건너뛴 구간에는 "… N개월 생략" 행을 넣어 전체 흐름을 오해하지 않게 한다. */
+function buildCondensedScheduleHtml(rows, term) {
+  if (!rows.length) return '';
+
+  // 보여줄 회차(1-based) 모음
+  const picks = new Set();
+  [1, 2, 3, 6].forEach(m => { if (m <= rows.length) picks.add(m); });
+  for (let m = 12; m <= rows.length; m += 12) picks.add(m);
+  picks.add(rows.length);
+
+  const shown = [...picks].sort((a, b) => a - b);
+
+  /* [2026-11-27 재변경] "⋯ N개월 생략" 행은 첫 구간(1→2→3→6월)에서만 보여준다.
+     이후 구간은 모두 1년 단위로 규칙적이라 매번 생략 행을 넣으면
+     안내 문구만 반복되어 표가 길고 어수선해진다(실측 31번 반복).
+     → 목록 맨 아래 안내문 한 줄로 충분하다. */
+  let html = '';
+  let prev = 0;
+  const generalNoticeDone = shown.indexOf(6) !== -1;   // 6개월까지는 안내를 보여줄 구간
+
+  shown.forEach((month) => {
+    const skipped = month - prev - 1;
+    if (skipped > 0 && month <= 6) {
+      html += `<tr class="schedule-skip-row"><td colspan="5">⋯ ${skipped}개월 생략</td></tr>`;
+    }
+    const r = rows[month - 1];
+    if (r) html += buildScheduleRow(r.i, r.principal, r.interest, r.balance, term);
+    prev = month;
+  });
+
+  // 마지막에 “간추림” 안내 한 줄
+  html += `<tr class="schedule-note-row"><td colspan="5">※ 1·2·3·6개월 후 1년 단위와 마지막 회차만 표시합니다.</td></tr>`;
+  return html;
+}
+
+/* ── [2026-11-27 추가] 스케줄 보기 상환방식 (원리금균등 / 원금균등) ──
+   본건 행의 실제 상환방식(.mort-type)은 건드리지 않고,
+   "팝업에서 어떤 방식으로 볼지"만 따로 기억한다(화면 확인용). */
+let __scheduleViewType = '';
+
+/* 스케줄 계산에 쓸 수 있는 방식인지(만기일시는 비교 대상이 아니다) */
+function isComparableScheduleType(type) {
+  return type === '원리금' || type === '원금';
+}
+
+function getScheduleViewType(row, actualType, fallback = '원리금') {
+  if (isComparableScheduleType(__scheduleViewType)) return __scheduleViewType;
+  if (isComparableScheduleType(actualType)) return actualType;
+  return fallback;
+}
+
+function setScheduleViewType(type) {
+  __scheduleViewType = isComparableScheduleType(type) ? type : '';
+}
+
+/* 팝업 상단 세그먼트 토글의 활성 표시를 현재 보기 방식에 맞춘다.
+   [2026-11-27 변경] 버튼 2개 → 1개 박스 안의 2칸 토글로 변경(공간 절약). */
+function syncScheduleTypeButtons(row, actualType) {
+  const active = getScheduleViewType(row, actualType, '');
+  document.querySelectorAll('#schedule-type-group .schedule-seg-btn').forEach(btn => {
+    const isActive = btn.dataset.scheduleType === active;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', String(isActive));
+  });
+  syncScheduleCondBalance();
+}
+
+/* [2026-11-27 추가] 조건 텍스트를 화면 가운데에 맞추는 왼쪽 균형추 폭 계산.
+
+   구조:  [빈 칸(균형추)] [조건 텍스트] [토글][비교]
+   오른쪽 버튼 영역 폭만큼 왼쪽에도 비워야 텍스트가 카드 기준 정확히 가운데에 온다.
+   버튼 폭은 글자·배율에 따라 달라지므로 고정 px 대신 실제 렌더 폭을 재서
+   CSS 변수(--schedule-actions-w)로 넣는다(레이아웃 확정 후 1회 측정). */
+function syncScheduleCondBalance() {
+  const rowEl = document.querySelector('.schedule-cond-row');
+  const actions = document.querySelector('.schedule-cond-actions');
+  if (!rowEl || !actions) return;
+
+  /* 균형추 폭을 잠시 0으로 두고 버튼 영역의 "자연 폭"을 잰다.
+     ⚠️ 변수를 바꾼 직후 getBoundingClientRect()를 부르면,
+        브라우저가 재배치 전 값(균형추가 있던 상태)을 돌려줄 수 있다.
+        취소된 레이아웃 값을 읽어 강제로 재배치시킨 뒤 측정한다. */
+  rowEl.style.setProperty('--schedule-actions-w', '0px');
+  void rowEl.offsetWidth;   // 강제 reflow
+
+  const actionsWidth = actions.getBoundingClientRect().width;
+  if (actionsWidth > 0) {
+    rowEl.style.setProperty('--schedule-actions-w', `${Math.round(actionsWidth)}px`);
+  }
+}
+
+/* 두 상환방식(원리금균등 / 원금균등)의 월별 내역과 합계를 함께 계산한다.
+   비교 팝업 전용 — 같은 입력값에 방식만 바꿔 넣는다. */
+function buildScheduleComparison() {
+  const firstRow = document.querySelector('#mortgage-inputs .mortgage-row');
+  if (!firstRow) return null;
+
+  const inputs = readFirstRowScheduleInputs(firstRow);
+  const { amt, pureRate, term, graceTerm, postTerm } = inputs;
+  if (!(amt > 0) || !(term > 0) || !(pureRate > 0)) return null;
+
+  const equal = buildAmortizationRows({ amt, pureRate, term, type: '원리금', graceTerm, postTerm });
+  const fixed = buildAmortizationRows({ amt, pureRate, term, type: '원금', graceTerm, postTerm });
+
+  const sum = (rows, key) => rows.reduce((acc, r) => acc + r[key], 0);
+  const summary = (rows) => {
+    const totalPrincipal = sum(rows, 'principal');
+    const totalInterest = sum(rows, 'interest');
+    return {
+      totalPrincipal,
+      totalInterest,
+      totalPay: totalPrincipal + totalInterest,
+      monthlyAvg: rows.length ? (totalPrincipal + totalInterest) / rows.length : 0
+    };
+  };
+
+  return {
+    inputs,
+    equal: { rows: equal, ...summary(equal) },
+    fixed: { rows: fixed, ...summary(fixed) }
+  };
 }
 
 /* DSR/DTI/신DTI 결과칸에 값과 40% 초과 여부에 따른 경고 스타일을 함께 적용한다.

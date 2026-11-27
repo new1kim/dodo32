@@ -1,4 +1,4 @@
-@import url("https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css");
+﻿@import url("https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css");
 
 /* =========================================================
    DSR/DTI 계산기 — Refined Design System (기능 동일, 시각만 개선)
@@ -2814,9 +2814,552 @@ table.loan-input-table .mortgage-row.first-row > td.mortgage-repayment-cell { wi
 }
 #schedule-table td { padding: 6px 4px !important; font-size: 12px !important; }
 .year-divider td { border-bottom: 1px solid var(--c-border) !important; }
+
+/* [2026-11-27 추가] 간추림 표시용 행 */
+#schedule-table .schedule-skip-row td {
+  background-color: #f8fafc;
+  color: #94a3b8;
+  font-size: 11px !important;
+  font-style: italic;
+  text-align: center !important;
+  padding: 3px 4px !important;
+  letter-spacing: 0.5px;
+}
+
+#schedule-table .schedule-note-row td {
+  background-color: #fffbeb;
+  color: #b45309;
+  font-size: 10.5px !important;
+  font-weight: 600;
+  text-align: center !important;
+  padding: 5px 4px !important;
+  border-top: 1px solid #fcd34d;
+}
 .summary-table td { padding: 2px 4px !important; }
-.schedule-close-row { display: flex; align-items: center; margin-bottom: 8px; }
-.schedule-loan-info { flex: 1; text-align: center; font-size: 12px; font-weight: 600; color: var(--c-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.schedule-close-row { display: flex; align-items: center; margin-bottom: 8px; gap: 6px; }
+
+/* [2026-11-27 변경] 제목 오른쪽에 닫기 버튼을 두는 한 줄 */
+.schedule-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--c-border);
+}
+
+/* 제목 자체가 갖던 아래 여백·선은 위 한 줄 상자가 대신한다. */
+.text-popup-title.schedule-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border-bottom: none;
+  /* [2026-11-27 변경] 제목을 화면(카드) 가운데로 정렬.
+     닫기 버튼은 absolute로 오른쪽에 떠 있으므로 제목 폭을 깎지 않는다
+     (flex로 두면 닫기 버튼 폭만큼 왼쪽으로 밀려 진짜 중앙이 아니게 된다). */
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* 오른쪽 닫기 버튼과 글자가 겹치지 않도록 좌우 여백을 준다. */
+  padding-left: 56px;
+  padding-right: 56px;
+}
+
+.schedule-title-row {
+  position: relative;
+}
+
+.schedule-close-btn {
+  /* 전역 `button { width: 100% }` 무시 */
+  width: auto;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  /* 제목 중앙 정렬을 방해하지 않도록 절대 배치 */
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+/* [2026-11-27 재수정] 대출조건 + 상환방식 토글 + 비교 버튼을 "한 줄"로.
+
+   ① 첫 시도(absolute + 고정 패딩 158px)는 좁은 화면(팝업 폭 ≈ 400px)에서
+      글자가 실제로 토글 버튼 위로 올라가 겹쳤다.
+   ② 이번엔 grid 3열: [왼쪽 균형칸 1fr][조건 텍스트][오른쪽 버튼]
+      · 조건 텍스트와 버튼이 서로 다른 "칸"에 있으므로 절대 겹치지 않는다.
+      · 왼쪽에 1fr 빈 칸이 있어도, 오른쪽 버튼 칸만큼 텍스트가 밀리므로
+        진짜 중앙은 아니다. 그래서 균형칸은 auto 여백으로 처리한다(아래 설명).
+
+   최종 구조: flex 한 줄
+     [조건 텍스트(max-width 제한)] ─ auto 여백 ─ [토글][비교]
+   · 텍스트는 shrink 가능 + 말줄임 + max-width 로 버튼과 겹칠 수 없게 한다.
+   · auto 여백은 남는 공간을 반으로 나눠 가지므로 텍스트가 가운데로 온다. */
+.schedule-cond-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  min-width: 0;
+}
+
+/* 조건 텍스트: "1억 원 / 4.5% / 360개월"
+   · max-width 를 행 폭에 비례해 제한 → 버튼 영역을 침범하지 못한다.
+   · 공간이 부족하면 줄어들며 말줄임(...)으로 표시된다.
+   · 좌우 auto 여백이 남는 공간을 나눠 가지므로 글자가 가운데로 온다. */
+.schedule-loan-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  /* 균형추와 함께 있을 때는 양옆 여백(균형추)이 이미 균형을 맞춘다. */
+  margin-left: auto;
+  margin-right: auto;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--c-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* [2026-11-27 추가] 좁은 화면 대응.
+   카드가 좁아지면(≲480px) 균형추 + 텍스트가 같은 줄을 나눠 쓰다가
+   텍스트가 버튼 쪽으로 밀려 겹치는 현상이 생겼다.
+   → 균형추를 끄고(폭 0) 텍스트가 남는 공간을 모두 쓰게 한다.
+     이때는 가운데 정렬 대신 "가용 공간 기준 가운데"가 되지만
+     겹침·잘림보다 우선한다(내용 확인이 목적이므로). */
+@media (max-width: 560px) {
+  .schedule-cond-row::before { display: none; }
+  .schedule-loan-info { margin-left: 0; margin-right: 0; }
+}
+
+/* 오른쪽 버튼 묶음 — 일반 flex 항목이라 텍스트와 같은 칸을 쓰지 않는다(겹침 불가) */
+.schedule-cond-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+/* [2026-11-27 추가] 왼쪽 균형추 — 오른쪽 버튼 묶음과 "실제 렌더된 폭"을 맞춘다.
+   폭은 JS(syncScheduleCondBalance)가 버튼 영역을 재서 CSS 변수로 넣는다.
+   폭을 고정 px로 박으면 글자·배율이 바뀔 때 균형이 깨지므로 변수 방식을 쓴다.
+   JS가 돌기 전에도 기본값으로 한 번은 맞게 보이도록 fallback 을 둔다. */
+.schedule-cond-row::before {
+  content: "";
+  flex: 0 0 auto;
+  width: var(--schedule-actions-w, 0px);
+  order: -1;
+}
+
+/* ── [2026-11-27 변경] 상환방식 세그먼트 토글 (1박스 · 2칸) ──
+   기존 "버튼 2개"를 한 박스 안의 2칸 토글로 바꿔 공간을 약 40px 좁혔다.
+   선택된 칸만 파란 반전(활성 내비 버튼과 같은 색). */
+.schedule-type-seg {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  padding: 2px;
+  gap: 2px;
+  background-color: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+}
+
+.schedule-seg-btn {
+  /* ⚠️ 전역 규칙 `button { width: 100% }` 무시 */
+  width: auto;
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 9px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1;
+  color: #64748b;
+  background-color: transparent;
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  touch-action: manipulation;
+  white-space: nowrap;
+}
+
+.schedule-seg-btn:hover { color: #1e293b; background-color: #e2e8f0; }
+.schedule-seg-btn:active { transform: scale(0.96); }
+
+.schedule-seg-btn.active {
+  color: #ffffff;
+  background-color: #2563eb;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+}
+
+.schedule-seg-btn.active:hover { background-color: #1d4ed8; color: #ffffff; }
+
+/* 예전 "버튼 2개" 클래스는 더 이상 쓰지 않으므로 남겨만 두지 않고 제거 */
+.schedule-compare-btn {
+  /* 전역 `button { width: 100% }` 무시 */
+  width: auto;
+  height: 30px;
+  padding: 0 12px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  color: #b45309;
+  background-color: #fffbeb;
+  border: 1.5px solid #fcd34d;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  touch-action: manipulation;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.schedule-compare-btn:hover { background-color: #fef3c7; border-color: #f59e0b; }
+.schedule-compare-btn:active { transform: scale(0.96); }
+
+/* ── 비교 팝업 ── */
+.schedule-compare-summary {
+  margin-bottom: 10px;
+  /* [2026-11-27 추가] 좁은 화면에서 4열이 눌려 머리글이 잘리지 않도록 가로 스크롤 */
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.schedule-compare-summary-table {
+  width: 100%;
+  /* 숫자·머리글이 읽힐 최소 폭. 이보다 좁으면 위 상자가 가로 스크롤. */
+  min-width: 340px;
+  border-collapse: collapse;
+  font-size: 12px;
+  text-align: center;
+  /* [2026-11-27 변경] table-layout:fixed 를 끊다.
+     fixed + nowrap + ellipsis 로 인해 "차이(원금−원리금)"가 잘렸다.
+     auto 로 두면 머리글 길이에 맞춰 열 폭이 정해져 잘리지 않는다. */
+  table-layout: auto;
+}
+
+.schedule-compare-summary-table th,
+.schedule-compare-summary-table td {
+  padding: 5px 4px !important;
+  border: 1px solid var(--c-line);
+  white-space: nowrap;
+  overflow: visible;          /* 글자가 잘리지 않게 */
+  text-overflow: clip;
+}
+
+/* [2026-11-27 수정] 머리글은 필요하면 줄바꿈(칭이 길 때만) */
+.schedule-compare-summary-table th {
+  white-space: normal;
+  line-height: 1.25;
+  word-break: keep-all;
+  font-size: 11.5px;
+  padding: 5px 3px !important;
+}
+
+/* [2026-11-27 수정] 좁은 화면에서 요약표 4열은 340px 안에 안 들어간다.
+   머리글을 줄바꿈해도 숫자와 겹치므로, 이 표는 가로 스크롤을 허용한다. */
+.schedule-compare-summary-table {
+  min-width: 360px;
+}
+
+/* 첫 열(구분)은 좀 넓게 */
+.schedule-compare-summary-table th:first-child,
+.schedule-compare-summary-table td:first-child { width: 26%; white-space: nowrap; }
+
+.schedule-compare-summary-table th {
+  background-color: var(--c-header-bg);
+  color: var(--c-text-muted);
+  font-weight: bold;
+}
+
+.schedule-compare-summary-table td:first-child { text-align: left; font-weight: 600; color: #475569; }
+
+.compare-head-equal { background-color: #dbeafe !important; color: #1d4ed8 !important; }
+.compare-head-fixed { background-color: #dcfce7 !important; color: #15803d !important; }
+.diff-good { color: #15803d; font-weight: 700; }
+.diff-bad { color: #b91c1c; font-weight: 700; }
+
+.schedule-compare-note {
+  margin: 6px 2px 0;
+  font-size: 11px;
+  color: var(--c-text-muted);
+  line-height: 1.5;
+}
+
+/* [2026-11-27 추가] 표는 찌그러뜨리지 말고 가로로 스크롤한다(넓은 화면 기준).
+   8개 열(회차 + 이자·원금·잔액 ×2 + 차이)을 좁은 칸에 밀어넣으면
+   숫자가 칸 경계에 붙어 "375,00040,000" 처럼 붙어 보인다. */
+.schedule-compare-table-wrap {
+  max-height: 55vh;
+  overflow-y: auto;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   [2026-11-27 추가] 비교 팝업 — 보기 방식 3종 (표 / 카드 / 간추림)
+   ══════════════════════════════════════════════════════════════ */
+
+/* ── (2) 카드형 ── */
+.schedule-compare-cards {
+  max-height: 58vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 2px;
+}
+
+.cmp-card {
+  border: 1px solid var(--c-line);
+  border-radius: 10px;
+  padding: 7px 9px 9px;
+  margin-bottom: 6px;
+  background-color: #ffffff;
+}
+
+.cmp-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.cmp-card-no {
+  font-size: 13px;
+  font-weight: 800;
+  color: #475569;
+  min-width: 26px;
+}
+
+.cmp-card-no small { font-size: 9px; font-weight: 600; margin-left: 1px; color: #94a3b8; }
+
+.cmp-card-year {
+  font-size: 9px;
+  font-weight: 700;
+  color: #ffffff;
+  background-color: #94a3b8;
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+.cmp-card-diff {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 700;
+  color: #64748b;
+  background-color: #f8fafc;
+  border: 1px solid var(--c-line);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.cmp-card-row {
+  display: grid;
+  grid-template-columns: 48px 1fr 1fr 1fr;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  padding: 2px 0;
+}
+
+.cmp-card-tag {
+  font-size: 10px;
+  font-weight: 800;
+  text-align: center;
+  border-radius: 5px;
+  padding: 2px 0;
+}
+
+.cmp-card-equal .cmp-card-tag { color: #1d4ed8; background-color: #dbeafe; }
+.cmp-card-fixed .cmp-card-tag { color: #15803d; background-color: #dcfce7; }
+
+.cmp-card-v {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: #334155;
+}
+
+.cmp-card-v i {
+  font-style: normal;
+  font-size: 9px;
+  font-weight: 700;
+  color: #94a3b8;
+}
+
+/* 잔액 미니 막대 — 두 방식의 차이를 한눈에 */
+.cmp-card-bar {
+  height: 4px;
+  border-radius: 2px;
+  background-color: #f1f5f9;
+  overflow: hidden;
+  margin: 3px 0 5px;
+}
+
+.cmp-card-bar span { display: block; height: 100%; border-radius: 2px; }
+.cmp-card-bar-equal span { background-color: #93c5fd; }
+.cmp-card-bar-fixed span { background-color: #86efac; }
+
+/* ── (3) 간추림 (주요 시점만) ── */
+.schedule-compare-key {
+  max-height: 58vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.cmp-key-head {
+  display: grid;
+  grid-template-columns: 62px 1fr 92px;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--c-text-muted);
+  padding: 0 2px 5px;
+  border-bottom: 1px solid var(--c-border);
+  margin-bottom: 4px;
+}
+
+.cmp-key-row {
+  display: grid;
+  grid-template-columns: 62px 1fr 92px;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 2px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.cmp-key-label {
+  font-size: 11px;
+  font-weight: 800;
+  color: #475569;
+  line-height: 1.2;
+}
+
+.cmp-key-label small { display: block; font-size: 8.5px; font-weight: 600; color: #94a3b8; }
+
+.cmp-key-bars { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+
+.cmp-key-bar-line {
+  display: grid;
+  grid-template-columns: 34px 1fr 76px;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+}
+
+.cmp-key-bar-line b { font-size: 9.5px; font-weight: 800; color: #64748b; }
+
+.cmp-key-bar {
+  display: block;
+  height: 10px;
+  background-color: #f1f5f9;
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.cmp-key-bar i { display: block; height: 100%; border-radius: 5px; transition: width 0.2s ease; }
+.cmp-bar-equal i { background: linear-gradient(90deg, #60a5fa, #2563eb); }
+.cmp-bar-fixed i { background: linear-gradient(90deg, #4ade80, #16a34a); }
+
+.cmp-key-bar-line em {
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #334155;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.cmp-key-diff {
+  font-size: 11px;
+  font-weight: 700;
+  text-align: right;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
+
+/* [2026-11-27 추가] 좁은 화면 스크롤 안내 (좁을 때만 표시) */
+.schedule-compare-hint {
+  display: none;
+  margin: 0 2px 6px;
+  font-size: 11px;
+  color: #b45309;
+  font-weight: 600;
+}
+
+#schedule-compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: center;
+  font-size: 12px;
+}
+
+#schedule-compare-table th {
+  position: sticky;
+  top: 0;
+  background-color: var(--c-header-bg) !important;
+  color: var(--c-text-muted);
+  font-weight: bold;
+  padding: 7px 3px;
+  border: 1px solid var(--c-line);
+  z-index: 10;
+  box-shadow: 0 1px 0 var(--c-border);
+  font-size: 11px;
+}
+
+#schedule-compare-table td { padding: 5px 3px !important; font-size: 11px !important; border-bottom: 1px solid var(--c-border); }
+
+/* ── [2026-11-27 추가] 비교 표의 "중앙 구분선" 강조 ──
+   원리금균등(왼쪽 3칸: 이자·원금·잔액) 과 원금균등(오른쪽 3칸) 사이를
+   세로선으로 분리해 어느 쪽 값인지 바로 보이게 한다.
+
+   ⚠️ 이 표는 머리글이 2줄(2단)이고 칸 수가 행마다 다르다:
+       1행: [회차][원리금균등 colspan=3][원금균등 colspan=3][이자 차이]  ← 4칸
+       2행: [이자][원금][잔액][이자][원금][잔액]                      ← 6칸
+       본문: [회차][이×3][이×3][차이]                                ← 8칸
+      그래서 nth-child(4) 같은 "열 번호"는 행마다 다른 위치를 가리킨다.
+      → 열 번호 대신 "그 칸 자체"를 선택자로 직접 지정한다. */
+
+/* 본문: 4번째 칸(= 원금균등 첫 칸) 왼쪽에 두 방식 경계선 */
+#schedule-compare-table tbody td:nth-child(4) {
+  border-left: 1px solid #94a3b8 !important;
+  box-shadow: inset 2px 0 0 #64748b;
+}
+
+/* 머리글 2행: 4번째 칸(= 원금균등의 '이자') 왼쪽에 같은 선 */
+#schedule-compare-table thead tr:nth-child(2) th:nth-child(4) {
+  border-left: 1px solid #94a3b8 !important;
+  box-shadow: inset 2px 0 0 #64748b;
+}
+
+/* 머리글 1행: '원금균등' 묶음칸(colspan=3)과 '이자 차이' 칸에만 선
+   1행은 4칸이므로 nth-child(4)가 아니라 클래스/텍스트 구조로 지정한다. */
+#schedule-compare-table thead tr:first-child th.compare-head-fixed {
+  border-left: 1px solid #94a3b8 !important;
+  box-shadow: inset 2px 0 0 #64748b;
+}
+
+/* 결과값 열('이자 차이')의 경계 + 배경 구분 */
+#schedule-compare-table tbody td:nth-child(8) {
+  border-left: 1px solid #cbd5e1 !important;
+  box-shadow: inset 1.5px 0 0 #cbd5e1;
+  background-color: #f8fafc;
+}
+
+#schedule-compare-table thead th.compare-head-diff {
+  border-left: 1px solid #cbd5e1 !important;
+  box-shadow: inset 1.5px 0 0 #cbd5e1;
+}
 /* -------------------- 저장 목록 카드 (예제 양식) -------------------- */
 /* 제목줄(이름/연락처) 클릭 시 펼쳐지는 구조: 기본은 접힘 */
 .dsr-history-item { background:#fff; border:1px solid #e2e8f0; border-radius:12px; padding:12px; margin-bottom:12px; box-shadow:0 1px 3px rgba(0,0,0,.06); }
@@ -3103,3 +3646,168 @@ table.loan-input-table .mortgage-row.first-row > td.mortgage-repayment-cell { wi
 }
 .consult-storage-clear-all:hover { background: #fee2e2; }
 .consult-storage-clear-all:active { transform: scale(0.97); }
+
+/* ══════════════════════════════════════════════════════════════
+   [2026-11-27 추가] 비교 팝업 — 좁은 화면(≤700px) 카드형 레이아웃
+   ──────────────────────────────────────────────────────────────
+   8개 열(회차 + 이자·원금·잔액 ×2 + 이자차이)은 400px 폭에서
+   가로 스크롤을 해도 숫자가 붙어 보이고 머리글이 잘렸다.
+   → 좁은 화면에서는 "한 회차 = 2줄 카드"로 바꾼다.
+     · 1줄: 회차 + 원리금균등 3칸(이자·원금·잔액)
+     · 2줄: 원금균등 3칸 + 이자차이
+   ★ 표 구조(tr/td)는 그대로 두고 display:grid 로 배치만 바꾼다.
+     (JS가 tbody.innerHTML 을 재생성해도 그대로 적용된다)
+   ══════════════════════════════════════════════════════════════ */
+@media (max-width: 700px) {
+  .schedule-compare-hint { display: block; }
+
+  /* 가로 스크롤 불필요 */
+  .schedule-compare-table-wrap {
+    overflow-x: hidden;
+    max-height: 60vh;
+  }
+
+  #schedule-compare-table {
+    min-width: 0 !important;
+    width: 100% !important;
+    display: block;
+  }
+
+  /* 머리글은 카드마다 라벨을 붙이므로 숨김 */
+  #schedule-compare-table thead { display: none; }
+  #schedule-compare-table tbody { display: block; }
+
+  /* 한 회차 = 카드 한 장 (3줄: 방식 라벨줄 + 원리금균등 + 원금균등) */
+  #schedule-compare-table tbody tr {
+    display: grid;
+    grid-template-columns: 30px 1fr 1fr 1fr;
+    grid-template-areas:
+      "lh lh lh lh"
+      "n  e1 e2 e3"
+      "n  f1 f2 f3"
+      "n  d8 d8 d8";
+    align-items: center;
+    gap: 1px 3px;
+    padding: 5px 5px 6px;
+    margin-bottom: 4px;
+    border: 1px solid var(--c-line);
+    border-radius: 8px;
+    background-color: #ffffff;
+  }
+
+  #schedule-compare-table tbody tr.year-divider { border-color: #94a3b8; }
+
+  /* 칸 공통 */
+  #schedule-compare-table tbody td {
+    display: block;
+    border: none !important;
+    box-shadow: none !important;
+    background-color: transparent !important;
+    padding: 1px 2px !important;
+    font-size: 10.5px !important;
+    text-align: right;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.4;
+  }
+
+  /* 카드 첫 줄(열 이름)은 불필요 — 라벨을 각 칸 안에 직접 넣었다 */
+  #schedule-compare-table tbody tr::before { display: none; }
+
+  /* 회차 번호 */
+  #schedule-compare-table tbody td:nth-child(1) {
+    grid-area: n;
+    text-align: center;
+    font-weight: 800;
+    font-size: 11px !important;
+    color: #475569;
+    align-self: start;
+    padding-top: 2px !important;
+    border-right: 1px solid var(--c-line) !important;
+  }
+
+  /* 셀 배치 (1회차 / 2이자 / 3원금 / 4잔액 / 5이자 / 6원금 / 7잔액 / 8차이) */
+  #schedule-compare-table tbody td:nth-child(2) { grid-area: e1; }
+  #schedule-compare-table tbody td:nth-child(3) { grid-area: e2; }
+  #schedule-compare-table tbody td:nth-child(4) { grid-area: e3; }
+  #schedule-compare-table tbody td:nth-child(5) { grid-area: f1; }
+  #schedule-compare-table tbody td:nth-child(6) { grid-area: f2; }
+  #schedule-compare-table tbody td:nth-child(7) { grid-area: f3; }
+  #schedule-compare-table tbody td:nth-child(8) {
+    grid-area: d8;
+    border-top: 1px dashed var(--c-line) !important;
+    padding-top: 3px !important;
+    font-weight: 700;
+  }
+
+  /* [2026-11-27 수정] 좁은 화면에서만 라벨을 보인다.
+     넓은 화면용 숨김 규칙은 이 미디어쿼리 "밖"(파일 끝 점검 참고)에 있다. */
+
+  /* 라벨을 숫자 "앞"에 둔다(칸을 flex 한 줄로).
+     ::before/::after 방식은 float·overflow 간섭으로 순서가 뒤집혔다. */
+  #schedule-compare-table tbody td {
+    display: flex;
+    align-items: baseline;
+    justify-content: flex-end;
+    gap: 3px;
+  }
+
+  #schedule-compare-table tbody td .cmp-lbl {
+    display: inline;
+    flex: 0 0 auto;
+    font-size: 8px;
+    font-weight: 700;
+    opacity: 0.9;
+    padding-right: 1px;
+  }
+
+  /* [2026-11-27 보정] 라벨을 아주 짧게 줄인다 — 칸 폭을 숫자에 내어준다.
+     "원리금 잔·99,868,3…" 처럼 잘리던 원인은 라벨이 길어서였다. */
+  #schedule-compare-table tbody td .cmp-lbl::after {
+    content: "\00B7";           /* 가운데점 · */
+    margin: 0 1px 0 1px;
+    opacity: 0.55;
+  }
+
+  /* 숫자 크기를 줄고, 자리수에 맞춰 폭을 확보 */
+  #schedule-compare-table tbody td .cmp-val {
+    flex: 0 1 auto;
+    min-width: 0;
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.3px;
+    overflow: visible;
+    text-overflow: clip;
+  }
+
+  /* 원리금균등 줄은 파랑, 원금균등 줄은 초록 */
+  #schedule-compare-table tbody td:nth-child(2) .cmp-lbl,
+  #schedule-compare-table tbody td:nth-child(3) .cmp-lbl,
+  #schedule-compare-table tbody td:nth-child(4) .cmp-lbl { color: #1d4ed8; }
+
+  #schedule-compare-table tbody td:nth-child(5) .cmp-lbl,
+  #schedule-compare-table tbody td:nth-child(6) .cmp-lbl,
+  #schedule-compare-table tbody td:nth-child(7) .cmp-lbl { color: #15803d; }
+
+  #schedule-compare-table tbody td:nth-child(8) .cmp-lbl { color: #b45309; }
+
+  /* 회차 칸은 flex 가 아니라 가운데 정렬 */
+  #schedule-compare-table tbody td:nth-child(1) {
+    display: block;
+    justify-content: center;
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════
+   [2026-11-27 추가] 넓은 화면(>700px): 카드형 라벨을 숨긴다.
+   ──────────────────────────────────────────────────────────────
+   ⚠️ 미디어쿼리 "안"에 두면 ID 선택자( #... .cmp-lbl )가 이겨서
+      넓은 화면에서도 라벨이 보이는 문제가 있었다.
+   → 미디어쿼리 밖에서 !important 로 확실하게 숨긴다.
+   (좁은 화면 규칙은 위 @media 블록의 ID 선택자 + !important 로 다시 보인다)
+   ══════════════════════════════════════════════════════════════ */
+@media (min-width: 701px) {
+  #schedule-compare-table .cmp-lbl { display: none !important; }
+}
+

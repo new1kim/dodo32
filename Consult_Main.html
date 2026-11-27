@@ -647,13 +647,28 @@
       </div>
 
       <div id="modal-schedule-card" class="text-popup-card" style="display: none; max-width: 95%; width: 500px;" onclick="event.stopPropagation()">
-        <div class="text-popup-title" style="margin-bottom: 10px;">📅 본건 대출 상환 스케줄</div>
-         <!-- "대출조건표시"  -->
-      <div class="schedule-close-row">
-        <span id="schedule-loan-info" class="schedule-loan-info"></span>
-        <button type="button" class="reset-btn" onclick="closeModal()">닫기</button>
-      </div>
+        <!-- [2026-11-27 변경] 닫기 버튼을 제목 오른쪽으로 이동
+             · 제목은 왼쪽 정렬, 닫기는 제목 오른쪽 끝에 붙인다(한 줄) -->
+        <div class="schedule-title-row">
+          <div class="text-popup-title schedule-title">📅 본건 대출 상환 스케줄</div>
+          <button type="button" class="reset-btn schedule-close-btn" onclick="closeModal()">닫기</button>
+        </div>
 
+      <!-- [2026-11-27 변경] 대출조건(금액/금리/개월수)과 상환방식 토글·비교 버튼을 "한 줄"로
+           · [원리금│원금] : 한 박스 안의 2칸 세그먼트 토글. 선택된 칸만 파란 배경
+             누르면 아래 표가 그 방식으로 다시 그려진다
+             (본건 행의 실제 상환방식은 바꾸지 않음 - 보기만 전환)
+           · 비교 : 두 방식의 이자·원금 차이를 팝업으로 보여준다 -->
+      <div class="schedule-cond-row">
+        <span id="schedule-loan-info" class="schedule-loan-info"></span>
+        <div class="schedule-cond-actions">
+          <div id="schedule-type-group" class="schedule-type-seg" role="group" aria-label="상환방식 선택">
+            <button type="button" class="schedule-seg-btn" data-schedule-type="원리금" aria-pressed="false" title="원리금균등으로 보기" onclick="setScheduleViewTypeFromButton('원리금')">원리금</button>
+            <button type="button" class="schedule-seg-btn" data-schedule-type="원금" aria-pressed="false" title="원금균등으로 보기" onclick="setScheduleViewTypeFromButton('원금')">원금</button>
+          </div>
+          <button type="button" class="schedule-compare-btn" onclick="openScheduleCompareModal()">비교</button>
+        </div>
+      </div>
 
         <table id="schedule-table">
           <thead>
@@ -668,6 +683,61 @@
           <tbody id="schedule-tbody">
           </tbody>
         </table>
+      </div>
+      <div id="modal-schedule-compare-card" class="text-popup-card" style="display: none; max-width: 96%; width: 760px;" onclick="event.stopPropagation()">
+        <div class="schedule-title-row">
+          <div class="text-popup-title schedule-title">⚖️ 상환방식 비교</div>
+          <button type="button" class="reset-btn schedule-close-btn" onclick="closeModal()">닫기</button>
+        </div>
+
+        <!-- [2026-11-27 재변경] 비교 화면 보기 방식 선택 (공간 절약용 세그먼트 토글)
+             · 표   : 두 방식을 나란히 (전체 수치)
+             · 카드 : 회차별 카드형 (좁은 화면에서 읽기 쉬움)
+             ※ "간추림" 보기는 사용하지 않아 버튼·화면을 둘 다 제거했다.
+                (간추림 표시는 왼쪽 "상환 스케줄" 표본이 직접 제공한다) -->
+        <div class="schedule-cond-row">
+          <span id="schedule-compare-info" class="schedule-loan-info"></span>
+          <div class="schedule-cond-actions">
+            <div id="compare-view-group" class="schedule-type-seg" role="group" aria-label="비교 보기 방식">
+              <button type="button" class="schedule-seg-btn" data-compare-view="table" aria-pressed="false" onclick="setCompareViewFromButton('table')">표</button>
+              <button type="button" class="schedule-seg-btn" data-compare-view="card" aria-pressed="false" onclick="setCompareViewFromButton('card')">카드</button>
+            </div>
+            <button type="button" class="schedule-compare-btn" onclick="openScheduleModal()">스케줄로</button>
+          </div>
+        </div>
+
+        <div id="schedule-compare-summary" class="schedule-compare-summary"></div>
+
+        <!-- (1) 표: 두 방식을 나란히 -->
+        <div class="schedule-compare-table-wrap" data-compare-pane="table">
+          <table id="schedule-compare-table">
+            <thead>
+              <tr>
+                <th rowspan="2" style="width:8%;">회차</th>
+                <th colspan="3" class="compare-head-equal">원리금균등</th>
+                <th colspan="3" class="compare-head-fixed">원금균등</th>
+                <th rowspan="2" class="compare-head-diff" style="width:13%;">이자 차이</th>
+              </tr>
+              <tr>
+                <th>이자</th>
+                <th>원금</th>
+                <th>잔액</th>
+                <th>이자</th>
+                <th>원금</th>
+                <th>잔액</th>
+              </tr>
+            </thead>
+            <tbody id="schedule-compare-tbody"></tbody>
+          </table>
+        </div>
+
+        <!-- (2) 카드: 회차별 카드 (JS가 그림) -->
+        <div class="schedule-compare-cards" data-compare-pane="card" hidden>
+          <div id="schedule-compare-cards-body"></div>
+        </div>
+
+        <!-- (3) 간추림 패널 — 버튼은 제거했지만, 저장된 설정이 'key'인 경우를 위해
+              남겨 두지 않고 완전히 빼 생길 수 있는 빈 화면을 막는다 -->
       </div>
     </div>
   </div>
