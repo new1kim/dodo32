@@ -1026,8 +1026,9 @@ td:has(.type-btn-row) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 5px 9px;
+  /* [2026-11-28 변경] 칸 사이 간격 제거 — 구분선 여백으로만 띄운다. */
+  gap: 0;
+  padding: 5px 7px;
   margin: 0;
   border: 1px solid #bbf7d0;
   border-radius: 999px;
@@ -1045,13 +1046,104 @@ td:has(.type-btn-row) {
 }
 /* 앞부분(연간 원리금): 항상 같은 자리·같은 색 */
 .mort-annual-total-main { color: inherit; }
-/* 용부분(±조정량): 숫자만 강조되고 부호가 방향을 알려준다. */
+
+/* [2026-11-28 변경] 버튼을 "연원리금|DSR%|감액" 3칸으로 나눴다.
+   구분자는 글자 없이 CSS 세로선 하나뿐 — 폭을 거의 차지하지 않는다.
+   (글자 │ 를 넣으면 배경 막대와 겹쳐 이중으로 보이고 폭도 넓어졌다) */
+.mort-annual-total-sep {
+  display: inline-block;
+  width: 1px;
+  min-width: 1px;
+  height: 11px;
+  /* 좌우 여백을 같게(2px) 두어 세로선이 정확한 가운데에 오게 한다. */
+  margin: 0 2px;
+  padding: 0;
+  background-color: currentColor;
+  opacity: 0.3;
+  flex: 0 0 auto;
+  align-self: center;
+  font-size: 0;
+  line-height: 0;
+  overflow: hidden;
+  text-indent: -9999px;
+}
+
+/* 이 대출이 차지하는 DSR 비중 — 앞부분보다 살짝 약하게 */
+.mort-annual-total-dsr {
+  color: inherit;
+  font-weight: 800;
+  opacity: 0.88;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 용부분(감액·추가금액): 구분선을 없앴으니 외부 구분자(│)에 맡긴다. */
 .mort-annual-total-adjust {
-  padding-left: 6px;
-  border-left: 1px dashed currentColor;
   font-weight: 900;
   opacity: 0.95;
+  font-variant-numeric: tabular-nums;
 }
+
+/* 전액상환: 더 강하게 보인다 */
+.mort-annual-total-adjust.is-full {
+  text-decoration: underline;
+  letter-spacing: -0.3px;
+}
+
+/* [2026-11-28 추가] 팝업 안 "DSR xx%" 배지 */
+.dsr-share-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 7px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #1d4ed8;
+  background-color: #dbeafe;
+  border-radius: 999px;
+  vertical-align: middle;
+}
+
+.dsr-share-badge.is-muted {
+  color: #b91c1c;
+  background-color: #fee2e2;
+}
+
+.dsr-share-badge.is-warn {
+  color: #b45309;
+  background-color: #fef3c7;
+}
+
+.dsr-full-pay {
+  color: #b91c1c;
+  font-weight: 900;
+}
+
+/* ── [2026-11-28 추가] 상환방식(원리금 표시) 버튼 옆 DSR% 배지 ──
+   연간원리금 · 전세대 · 이자만 행에만 붙는다.
+   상환방식이 고정된 구분이라 버튼 옆 공간을 유용하게 재활용한다.
+
+   [2026-11-29 사용자 요청] 상환방식 버튼 아래 0.10% 같은 표시가 불필요한 구성이라
+   규칙을 주석 처리했다(JS 의 updateRepaymentTypeDsrBadges() 도 함께 비활성).
+.repayment-dsr-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  margin-left: 4px;
+  padding: 0 6px;
+  height: 18px;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1;
+  color: #1d4ed8;
+  background-color: #dbeafe;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+  user-select: none;
+}
+*/
 /* 감액 필요: 빨강 (클릭하면 상세 안내) */
 .mort-annual-total-btn.is-adjust {
   border-color: #fecaca;

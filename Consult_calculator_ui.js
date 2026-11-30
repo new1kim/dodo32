@@ -5,8 +5,9 @@ const TEXT_NUMBER_INPUT_SELECTOR = 'input[type="text"], input[type="number"], te
 const CHECKBOX_INPUT_SELECTOR = 'input[type="checkbox"]';
 /* 대출 종류 드롭다운 선택값 목록 (저장/복원 유효성 검사에 사용) */
 const VALID_LOAN_CATEGORIES = ['주담대', '전세대', '신용대', '이자만', '원리금', '연간원리금'];
-/* 본건(첫 행) 드롭다운에 표시하는 구분 (2026-11-11: 3개로 축소) */
-const FIRST_ROW_LOAN_CATEGORIES = ['주담대', '전세대', '원리금'];
+/* 본건(첫 행) 드롭다운에 표시하는 구분 (2026-11-11: 3개로 축소)
+   [2026-11-30 사용자 요청] "원리금" 구분은 사용하지 않으므로 드롭다운에서 뺐다. */
+const FIRST_ROW_LOAN_CATEGORIES = ['주담대', '전세대'];
 
 /* DSR_Main과 Consult_Main은 같은 origin의 iframe이므로 localStorage를 공유한다.
    상담 화면은 입력값을 별도 저장소로 격리해 DSR 계산 화면과 서로 덮어쓰지 않게 한다. */
@@ -660,6 +661,26 @@ function getMortgageAnnualDebtForRow(row, index) {
   return 0;
 }
 
+/* [2026-11-28 추가] 버튼에 표시할 "이 행의 DSR 반영액"을 구한다.
+
+   getMortgageAnnualDebtForRow()를 그대로 쓰되, **연간원리금 직접입력 행만** 보완한다.
+   · 연간원리금 행은 금액·금리·개월수 칸이 비어 있고 .mort-annual 만 입력되므로
+     기본 함수는 0을 돌려주어 DSR%가 표시되지 않는다.
+   · 이 행의 연간 부담은“입력한 연간원리금”자체다(이미 연 단위 금액).
+
+   ⚠️ DSR/DTI/신DTI 본연산식(getMortgageAnnualDebtForRow)은 수정하지 않는다.
+      이 함수는 “버튼 표시용” 한정 보정이다. */
+function getRowDsrDebtForBadge(row, index) {
+  if (!row) return 0;
+  const category = row.querySelector('.mort-loan-category')?.value || '';
+  if (category === '연간원리금') {
+    if (index > 0 && row.classList.contains('is-dsr-excluded')) return 0;
+    const annualEl = row.querySelector('.mort-annual');
+    return annualEl ? (parseFloat(annualEl.value.replace(/,/g, '')) || 0) : 0;
+  }
+  return getMortgageAnnualDebtForRow(row, index);
+}
+
 /* 행의 입력 상태를 점검해 사용자에게 보여줄 안내문을 반환한다.
    - 금리만 비어 있으면 "금리 입력해주세요"
    - 금리·개월수 둘 다 비어 있으면 "금리,개월 입력해주세요"
@@ -740,20 +761,64 @@ function updateMortgageReductionButtons() {
     btn.dataset.status = 'none';
     btn.dataset.addable = '';
     btn.dataset.adjust = '';
+    btn.dataset.rowDsr = '';
 
-    // 계산제외된 행은 DSR 합산에서 빠지므로 조정 안내(±)도 표시하지 않는다.
+    // 계산제외된 행은 DSR 합산에서 빠지므로 조정 안내(±)·DSR% 모두 표시하지 않는다.
     if (!sourceRow || sourceRow.classList.contains('is-dsr-excluded') || sourceRow.classList.contains('first-row')) return;
-    // 조정 안내는 기존과 동일하게 신용대 보유대출 행에만 표시한다.
+
+    /* [2026-11-28 변경] DSR %는 아래 구분들에도 모두 표시한다.
+       · 신용대       : DSR% + 감액/추가 안내
+       · 연간원리금    : DSR%만 (직접입력 금액이라 감액 계산이 의미 없음)
+       · 전세대·이자만 : DSR%만 (원금 상환이 없는 상품)
+       그 외(주담대 등)는 기존처럼 표시하지 않는다. */
+    const DSR_PERCENT_CATEGORIES = ['신용대', '연간원리금', '전세대', '이자만'];
+    if (!DSR_PERCENT_CATEGORIES.includes(category)) return;
+
+    /* 이 행이 DSR에서 차지하는 비중(%) = 이 행의 DSR 반영액 ÷ 연소득.
+       합산 DSR(모든 대출 연부담 ÷ 연소득)을 구성하는 "이 행의 몫"이다.
+       ※ DSR/DTI/신DTI 연산식은 건드리지 않는다 — 기존 함수 결과를 나누기만 한다. */
+    const rowIndex = [...document.querySelectorAll('#mortgage-inputs .mortgage-row')].indexOf(sourceRow);
+    const rowDebt = getRowDsrDebtForBadge(sourceRow, rowIndex);
+    const rowDsrPercent = income > 0 ? (rowDebt / income) * 100 : 0;
+    btn.dataset.rowDsr = rowDsrPercent > 0 ? rowDsrPercent.toFixed(2) : '';
+
+    // 감액·추가 안내는 기존대로 신용대 보유대출 행에만 표시한다.
     if (category !== '신용대') return;
 
     // 입력 누락 안내가 우선(금리/개월 미입력 시 계산 불가)
     const hint = getMortgageRowInputHint(sourceRow);
     if (hint.message || hint.rowInfoEmpty) return;
 
-    // DSR 39.9% 기준으로 두 가지 경우를 표시한다.
-    //  - 초과: 이 행을 감액해야 하는 금액 → "−9,974만" (빨강)
-    //  - 여유: 이 행으로 더 받을 수 있는 금액 → "+2,100만" (파랑)
-    // 감액액/추가액은 같은 역산식(calcAddableLoanForRow)의 부호만 뒤집어 구한다.
+    /* [2026-11-28 변경] 감액 필요액 계산 — "이 신용대출이 차지하는 몫"만 담당한다.
+
+       targetDebt      : 목표 DSR(39.9%)까지 허용되는 연부담
+       requiredReduction : 전체 초과액 (다른 대출 포함)
+       payableByThisRow : 이 행이 줄일 수 있는 최대치(= 이 행 연부담)
+
+       감액 필요액 = min(전체 초과액, 이 행 연부담)
+         · 큰 경우 → 이 행을 0으로 해도 여전히 초과 → "전액상환"
+         · 작은 경우 → 그 금액만 감액하면 목표 달성 → 금액 표시
+
+       ⚠️ DSR/DTI/신DTI 연산식은 건드리지 않는다. 위 값들은 모두
+          기존 getMortgageAnnualDebtForRow() 결과만 사용한다. */
+    const targetDebt = income * (adjustTargetPercent / 100);
+    const requiredReduction = totalDsrDebt - targetDebt;
+
+    if (requiredReduction > 0) {
+      btn.dataset.status = 'reduce';
+      btn.dataset.addable = '0';
+      // 이 행을 0으로 해도 초과가 남는다 → 전액상환
+      if (requiredReduction >= rowDebt - 0.5) {
+        btn.dataset.adjust = '전액상환';
+        return;
+      }
+      // 일부만 감액하면 목표 달성
+      const repayAmount = currentRowAmount(sourceRow) * (requiredReduction / rowDebt);
+      btn.dataset.adjust = `−${formatAdjustAmount(repayAmount)}`;
+      return;
+    }
+
+    // 여유 있음 → 이 행으로 더 받을 수 있는 금액
     const diff = calcAddableLoanForRow(sourceRow, income, totalDsrDebt, adjustTargetPercent);
     if (diff > 0) {
       btn.dataset.status = 'possible';
@@ -761,21 +826,77 @@ function updateMortgageReductionButtons() {
       btn.dataset.adjust = `+${formatAdjustAmount(diff)}`;
       return;
     }
-    if (diff < 0) {
-      // 감액이 필요하지만 이 행 연부담으로는 목표까지 못 내리는 경우,
-      // 이 행에서 줄일 수 있는 최대치(현재 금액 전체)를 감액액으로 표시한다.
-      btn.dataset.status = 'reduce';
-      btn.dataset.addable = '0';
-      btn.dataset.adjust = `−${formatAdjustAmount(Math.abs(diff))}`;
-      return;
-    }
-    // diff === 0: 정확히 39.9%에 걸린 경우 → 조정할 것이 없으므로 ± 표시를 생략한다.
+    // 정확히 39.9%에 걸린 경우 → 조정할 것이 없다.
     btn.dataset.status = 'possible';
     btn.dataset.addable = '0';
   });
 
   // 계산 결과를 반영해 버튼 문구를 한 번에 다시 그린다.
   updateMortgageAnnualTotalButtons();
+  /* [2026-11-29 사용자 요청] 상환방식(원리금 표시) 버튼 아래에 붙던 DSR% 배지가
+     불필요하므로 갱신 호출을 주석 처리한다.
+     updateRepaymentTypeDsrBadges(); */
+}
+
+/* [2026-11-28 추가] 원리금 표시 버튼(.type-btn-row) 옆에 DSR% 배지를 붙인다.
+
+   대상: 추가대출행 중 연간원리금 · 전세대 · 이자만
+   이유: 이 구분들은 상환방식이 자동 고정(전세대·이자만=만기, 연간원리금=직접입력)되어
+         상환방식 칩이 “정보 표시용”으로만 쓰이므로, 그 옆에 DSR 점유율을 붙이면
+         한눈에 “이 대출이 DSR에서 몇 %인지”를 볼 수 있다.
+
+   ⚠️ DSR/DTI/신DTI 연산식은 건드리지 않는다(getRowDsrDebtForBadge가 기존 결과를 그대로 사용).
+
+   [2026-11-29 사용자 요청] 전세대·이자만 행 상환방식 버튼 아래 0.10% 같은 DSR% 배지는
+   불필요한 구성이므로 함수 전체를 주석 처리해 비활성화했다(호출부도 함께 주석 처리).
+   ※ 이 대출의 DSR%는 아래 메모줄 버튼(“연440만 │ 0.10%”)에 그대로 표시된다. */
+// function updateRepaymentTypeDsrBadges() {
+//   const incomeEls = document.querySelectorAll('.income-computed-hidden');
+//   const income = [...incomeEls].reduce((sum, el) => sum + (parseFloat((el.value || '').replace(/,/g, '')) || 0), 0);
+
+//   const BADGE_CATEGORIES = ['연간원리금', '전세대', '이자만'];
+
+//   document.querySelectorAll('#mortgage-inputs .mortgage-row').forEach((row, index) => {
+//     const typeRow = row.querySelector('.type-btn-row');
+//     if (!typeRow) return;
+
+//     const category = row.querySelector('.mort-loan-category')?.value || '';
+//     const existing = typeRow.querySelector('.repayment-dsr-badge');
+
+//     // 대상 구분이 아니거나, 계산제외·본건이거나, 소득이 없으면 배지를 제거한다.
+//     const shouldShow = BADGE_CATEGORIES.includes(category)
+//       && index > 0
+//       && !row.classList.contains('is-dsr-excluded')
+//       && income > 0;
+
+//     // 입력이 비어 있으면(값 없음) DSR 0%는 의미가 없으므로 숩긴다.
+//     const debt = shouldShow ? getRowDsrDebtForBadge(row, index) : 0;
+//     const percent = income > 0 ? (debt / income) * 100 : 0;
+
+//     if (!shouldShow || percent <= 0) {
+//       if (existing) existing.remove();
+//       return;
+//     }
+
+//     const text = `${percent.toFixed(2)}%`;
+//     if (existing) {
+//       if (existing.textContent !== text) existing.textContent = text;
+//       existing.title = `이 대출이 차지하는 DSR 비중 ${text}`;
+//       return;
+//     }
+
+//     const badge = document.createElement('span');
+//     badge.className = 'repayment-dsr-badge';
+//     badge.textContent = text;
+//     badge.title = `이 대출이 차지하는 DSR 비중 ${text}`;
+//     typeRow.appendChild(badge);
+//   });
+// }
+
+/* [2026-11-28 추가] 행의 현재 대출금액(원). 감액 금액 역산의 기준값. */
+function currentRowAmount(row) {
+  const el = row?.querySelector('.mort-amt');
+  return el ? (parseFloat(el.value.replace(/,/g, '')) || 0) : 0;
 }
 
 /* 해당 행의 조건(금리·기간·상환방식)을 유지한 채로 금액을 늘이면 DSR이 얼마나 오를지 역산해
@@ -880,15 +1001,14 @@ function formatAdjustAmount(amount) {
   return man > 0 ? `${man.toLocaleString()}만` : '0';
 }
 
-/* [2026-11-20 변경] 메모줄 왼쪽 버튼을 하나로 합쳤다.
-   표시 예시
-     · 감액 필요  →  "연 1,438만  −9,974만"   (빨강)
-     · 추가 가능  →  "연 1,438만  +2,100만"   (파랑)
-     · 정상       →  "연 1,438만"              (초록)
-     · 계산제외   →  "연 1,438만"              (회색)
-   · 앞부분은 그 대출의 실제 연간 원리금(고정 사실), 뒤부분만 상태에 따라 ± 로 바뀐다.
-   · 값이 없으면 "연 -" 로 표시한다.
-   · 조정량(dataset.adjust/status)은 바로 위 updateMortgageReductionButtons()가 채웠다. */
+/* [2026-11-28 변경] 메모줄 왼쪽 버튼 형식
+     · 감액 필요 → "연1,438만│14.38%│−9,974만" (빨강)
+     · 전액상환 → "연1,438만│14.38%│전액상환" (빨강 · 굵게)
+     · 추가 가능 → "연1,438만│14.38%│+2,100만" (파랑)
+     · 정상      → "연1,438만│14.38%"
+     · 계산제외  → "연1,438만" (회색)
+   · 구분자(│) 앞뒤 공백은 넣지 않았다(폭을 줄여 모든 글자가 보이게).
+   · 좁은 화면에서는 CSS가 글자를 자동 축소한다( updateAnnualBtnFontSize ). */
 function updateMortgageAnnualTotalButtons() {
   document.querySelectorAll('#mortgage-inputs .mort-annual-total-btn').forEach((btn) => {
     const memoRow = btn.closest('.mortgage-memo-row');
@@ -896,11 +1016,19 @@ function updateMortgageAnnualTotalButtons() {
     const total = getMortgageAnnualTotalForRow(sourceRow);
     const annualText = formatAnnualTotalWon(total);
     const adjust = btn.dataset.adjust || '';
+    const rowDsr = btn.dataset.rowDsr || '';
 
-    // 문구는 span 으로 나눠 색을 다르게 준다(앞: 연간 원리금 / 뒤: ±조정량).
-    const annualSpan = `<span class="mort-annual-total-main">연 ${annualText}</span>`;
-    const adjustSpan = adjust ? `<span class="mort-annual-total-adjust">${adjust}</span>` : '';
-    const nextHtml = annualSpan + adjustSpan;
+    // 문구는 span 으로 나눠 색을 다르게 준다(연간 원리금 / DSR 점유율 / ±조정량).
+    const annualSpan = `<span class="mort-annual-total-main">연${annualText}</span>`;
+    const dsrSpan = rowDsr ? `<span class="mort-annual-total-dsr">${rowDsr}%</span>` : '';
+    const adjustSpan = adjust
+      ? `<span class="mort-annual-total-adjust${adjust === '전액상환' ? ' is-full' : ''}">${adjust}</span>`
+      : '';
+    const parts = [annualSpan, dsrSpan, adjustSpan].filter(Boolean);
+    /* [2026-11-28 변경] 구분자는 "글자"를 넣지 않고 CSS 세로선만 그린다.
+       이전에는 <span>│</span> 에 배경 막대까지 있어 구분자가 이중으로 보이고
+       글자 폭까지 차지해 버튼이 불필요하게 넓었다. */
+    const nextHtml = parts.join('<span class="mort-annual-total-sep" aria-hidden="true"></span>');
     if (btn.innerHTML !== nextHtml) btn.innerHTML = nextHtml;
 
     // 상태 클래스: adjust(빨강) / possible(파랑) / 기본(초록)
@@ -911,11 +1039,35 @@ function updateMortgageAnnualTotalButtons() {
 
     btn.dataset.annual = total > 0 ? String(Math.round(total)) : '';
     // 접근성: 화면에는 '−9,974만' 만 보이므로 읽기용 문구를 함께 지정한다.
-    const statusText = btn.dataset.status === 'reduce' ? '감액 필요'
+    const statusText = btn.dataset.status === 'reduce'
+      ? (adjust === '전액상환' ? '전액상환 필요' : '감액 필요')
       : (btn.dataset.status === 'possible' && adjust ? '추가 가능' : '');
-    btn.setAttribute('aria-label', `연간 원리금 ${annualText}${statusText ? ', ' + statusText + ' ' + adjust : ''}`);
+    btn.setAttribute('aria-label',
+      `연간 원리금 ${annualText}${rowDsr ? `, DSR ${rowDsr}%` : ''}${statusText ? ', ' + statusText + ' ' + adjust : ''}`);
     btn.title = btn.getAttribute('aria-label');
+
+    // 글자가 칸을 넘으면 자동 축소
+    if (typeof updateAnnualBtnFontSize === 'function') updateAnnualBtnFontSize(btn);
   });
+}
+
+/* [2026-11-28 추가] 버튼 글자 자동 축소.
+   "연1,438만│14.38%│−9,974만" 처럼 길어지면 칸을 넘치므로,
+   실제 렌더 폭을 재어 넘칠 때만 0.5px 씩 줄인다(배율·글자 길이에 자동 대응). */
+function updateAnnualBtnFontSize(btn) {
+  if (!btn) return;
+  // 측정 전에 인라인 크기를 풀어 원래 크기로 돌린다.
+  btn.style.fontSize = '';
+  const available = btn.clientWidth - 4;
+  if (available <= 0) return;
+  if (btn.scrollWidth <= available) return;
+
+  const base = parseFloat(getComputedStyle(btn).fontSize) || 12;
+  let size = base;
+  while (size > 7 && btn.scrollWidth > available) {
+    size -= 0.5;
+    btn.style.fontSize = `${size}px`;
+  }
 }
 
 function openDebtReductionRecommendation(button) {
@@ -1005,19 +1157,28 @@ function openDebtReductionRecommendation(button) {
   reductionCard.style.width = 'min(92vw, 520px)';
   reductionCard.onclick = (e) => e.stopPropagation();
 
+  /* [2026-11-28 추가] 이 신용대출이 DSR에서 차지하는 비중(%)
+     = 이 행의 DSR 반영액 ÷ 연소득. 버튼 표시와 같은 값이다. */
+  const rowDsrPercent = income > 0 ? (selectedDebt / income) * 100 : 0;
+  const rowDsrText = rowDsrPercent > 0 ? `${rowDsrPercent.toFixed(2)}%` : '-';
+  // 이 행을 전부 갚아도 여전히 초과하는지 → "전액상환" 안내
+  const isFullRepayNeeded = (totalDsrDebt - selectedDebt) > targetDebt;
+
   if (currentDsr > 39.9) {
     const requiredDebtReduction = Math.max(0, totalDsrDebt - targetDebt);
     const recommendedAnnualDebtReduction = Math.min(selectedDebt, requiredDebtReduction);
     const principalReduction = selectedDebt > 0 ? currentAmount * (recommendedAnnualDebtReduction / selectedDebt) : 0;
     const recommendedAmount = Math.max(0, currentAmount - principalReduction);
-    const reductionText = formatKoreanAmount(Math.round(principalReduction));
+    const reductionText = isFullRepayNeeded ? '전액상환' : formatKoreanAmount(Math.round(principalReduction));
 
     reductionCard.innerHTML = `
-      <div class="text-popup-title" style="margin-bottom: 12px;">💸 DSR 40% 감액 필요</div>
+      <div class="text-popup-title" style="margin-bottom: 12px;">💸 DSR 40% ${isFullRepayNeeded ? '전액상환 필요' : '감액 필요'}</div>
       <div class="text-popup-content">
         <div class="alert-box">
           현재 DSR <b>${currentDsr.toFixed(2)}%</b> 이므로, 목표 DSR 40% 달성을 위해<br>
-          <b>신용대출</b>을 약 <b>${reductionText}</b> 정도 감액하는 것이 적절합니다.
+          ${isFullRepayNeeded
+            ? '<b>신용대출</b>을 <b>전액상환</b>해도 한도를 초과합니다.<br>(다른 대출도 함께 줄여야 합니다)'
+            : `<b>신용대출</b>을 약 <b>${reductionText}</b> 정도 감액하는 것이 적절합니다.`}
         </div>
         <div class="info-section">
           <div class="section-title">📌 계산 기준</div>
@@ -1039,9 +1200,9 @@ function openDebtReductionRecommendation(button) {
         <div class="info-section">
           <div class="section-title">🔍 역산 결과</div>
           <ul class="info-list">
-            <li>현재 신용대출 DSR 반영액: ${formatKoreanAmount(Math.round(selectedDebt))}</li>
-            <li>필요 감액액(원금 기준): 약 <b>${reductionText}</b></li>
-            <li>감액 후 권장 대출금액: 약 <b>${formatKoreanAmount(Math.round(recommendedAmount))}</b></li>
+            <li>현재 신용대출 DSR 반영액: <b>${formatKoreanAmount(Math.round(selectedDebt))}</b> <span class="dsr-share-badge">DSR ${rowDsrText}</span></li>
+            <li>필요 감액액(원금 기준): ${isFullRepayNeeded ? '<b class="dsr-full-pay">전액상환</b>' : `약 <b>${reductionText}</b>`}</li>
+            <li>감액 후 권장 대출금액: 약 <b>${formatKoreanAmount(Math.round(recommendedAmount))}</b>${isFullRepayNeeded ? ' <span class="dsr-share-badge is-warn">초과 잔존</span>' : ''}</li>
           </ul>
         </div>
         <div class="modal-actions">
@@ -1082,7 +1243,8 @@ function openDebtReductionRecommendation(button) {
         <div class="info-section">
           <div class="section-title">🔍 역산 결과</div>
           <ul class="info-list">
-            <li>현재 총 DSR 반영액: ${formatKoreanAmount(Math.round(totalDsrDebt))}</li>
+            <li>현재 신용대출 DSR 반영액: <b>${formatKoreanAmount(Math.round(selectedDebt))}</b> <span class="dsr-share-badge">DSR ${rowDsrText}</span></li>
+            <li>현재 총 DSR 반영액: ${formatKoreanAmount(Math.round(totalDsrDebt))} <span class="dsr-share-badge is-muted">DSR ${currentDsr.toFixed(2)}%</span></li>
             <li>DSR 40% 기준 허용 한도: ${formatKoreanAmount(Math.round(targetDebt))}</li>
             <li>추가 가능 대출액: 약 <b>${increaseText}</b></li>
             <li>권장 최대 대출금액: 약 <b>${formatKoreanAmount(Math.round(maxRecommendedAmount))}</b></li>
@@ -2850,20 +3012,30 @@ function 주담대행추가() {
   newRow.style.textAlign = "center";
   const profileSelectMarkup = isFirstRow ? `<button type="button" class="mort-default-switch" data-profile="6M" aria-label="6M/5Y 전환"><span class="switch-label active">6M</span><span class="switch-label">5Y</span></button>` : '';
   const categoryDefault = isFirstRow ? '주담대' : '신용대';
-  // [2026-11-11 변경] 본건(첫 행)은 주담대·전세대·원리금 3개만 표시한다.
+  // [2026-11-11 변경] 본건(첫 행)은 담보·전세만 표시한다.
   //  추가 행(보유대출)은 기존 목록을 그대로 유지한다.
+  //  [2026-11-30 사용자 요청] 두 드롭다운 모두 "원리금" 항목을 주석 처리(사용 안 함).
+  //  [2026-11-30 사용자 요청] 표시 이름만 바꿈: 주담대→담보 / 전세대→전세 / 신용대→신용
+  //   ⚠️ value 속성은 그대로 둔다. 저장 데이터·계산 분기(구분 비교)가 value 기준이라
+  //      문구만 바꾸면 기존 저장값과 DSR/DTI 분기가 그대로 동작한다.
+  //   → 되살리려면 "원리금" option 두 줄의 주석을 풀고,
+  //     VALID_LOAN_CATEGORIES / FIRST_ROW_LOAN_CATEGORIES 에도 다시 추가한다.
   const loanCategoryOptionsMarkup = isFirstRow
     ? `
-      <option value="주담대" ${categoryDefault === '주담대' ? 'selected' : ''}>주담대</option>
-      <option value="전세대" ${categoryDefault === '전세대' ? 'selected' : ''}>전세대</option>
+      <option value="주담대" ${categoryDefault === '주담대' ? 'selected' : ''}>담보</option>
+      <option value="전세대" ${categoryDefault === '전세대' ? 'selected' : ''}>전세</option>
+      <!-- 주석처리(2026-11-30 사용자 요청): 원리금 구분 사용 안 함
       <option value="원리금" ${categoryDefault === '원리금' ? 'selected' : ''}>원리금</option>
+      -->
     `
     : `
-      <option value="주담대" ${categoryDefault === '주담대' ? 'selected' : ''}>주담대</option>
-      <option value="전세대" ${categoryDefault === '전세대' ? 'selected' : ''}>전세대</option>
-      <option value="신용대" ${categoryDefault === '신용대' ? 'selected' : ''}>신용대</option>
+      <option value="주담대" ${categoryDefault === '주담대' ? 'selected' : ''}>담보</option>
+      <option value="전세대" ${categoryDefault === '전세대' ? 'selected' : ''}>전세</option>
+      <option value="신용대" ${categoryDefault === '신용대' ? 'selected' : ''}>신용</option>
       <option value="이자만" ${categoryDefault === '이자만' ? 'selected' : ''}>이자만</option>
+      <!-- 주석처리(2026-11-30 사용자 요청): 원리금 구분 사용 안 함
       <option value="원리금" ${categoryDefault === '원리금' ? 'selected' : ''}>원리금</option>
+      -->
       <option value="연간원리금" ${categoryDefault === '연간원리금' ? 'selected' : ''}>연간원리금</option>
       <option value="행삭제">행삭제</option>
     `;

@@ -292,7 +292,7 @@ function generateSchedule() {
    ⚠️ 계산은 그대로 전부 하고(buildAmortizationRows), "보여주는 행만" 골라낸다.
       합계·이자 계산에는 영향을 주지 않는다.
 
-   건너뛴 구간에는 "… N개월 생략" 행을 넣어 전체 흐름을 오해하지 않게 한다. */
+   [2026-11-29 사용자 요청] 건너뛴 구간을 알리는 "⋯ N개월 생략" 행은 표시하지 않는다. */
 function buildCondensedScheduleHtml(rows, term) {
   if (!rows.length) return '';
 
@@ -304,22 +304,14 @@ function buildCondensedScheduleHtml(rows, term) {
 
   const shown = [...picks].sort((a, b) => a - b);
 
-  /* [2026-11-27 재변경] "⋯ N개월 생략" 행은 첫 구간(1→2→3→6월)에서만 보여준다.
-     이후 구간은 모두 1년 단위로 규칙적이라 매번 생략 행을 넣으면
-     안내 문구만 반복되어 표가 길고 어수선해진다(실측 31번 반복).
-     → 목록 맨 아래 안내문 한 줄로 충분하다. */
+  /* [2026-11-29 사용자 요청] "⋯ N개월 생략" 행 제거.
+     1·2·3·6개월이 바로 이어서 나오도록 생략 행을 넣지 않는다.
+     (회차 자체는 기존처럼 1·2·3·6 → 1년 단위 → 마지막 회차만 표시) */
   let html = '';
-  let prev = 0;
-  const generalNoticeDone = shown.indexOf(6) !== -1;   // 6개월까지는 안내를 보여줄 구간
 
   shown.forEach((month) => {
-    const skipped = month - prev - 1;
-    if (skipped > 0 && month <= 6) {
-      html += `<tr class="schedule-skip-row"><td colspan="5">⋯ ${skipped}개월 생략</td></tr>`;
-    }
     const r = rows[month - 1];
     if (r) html += buildScheduleRow(r.i, r.principal, r.interest, r.balance, term);
-    prev = month;
   });
 
   // 마지막에 “간추림” 안내 한 줄
@@ -784,13 +776,13 @@ function 자동계산() {
       const ltvMax = calculateLtvMaxAmount();
       if (ltvMax !== null) ltvCapAmount = ltvMax;
 
-      // 본건 금액이 비어 있어도 이자/기간을 알 수 없으면 최대금액을 계산할 수 없다.
-      const firstAmt1 = parseFloat((firstRow.querySelector('.mort-amt')?.value || '').replace(/,/g, '')) || 0;
-      // 본건 구분이 "연간원리금"이면 금액·금리·개월수가 없으므로 최대가능금액을 산정하지 않는다.
+      /* [2026-11-28 수정] "소득·금리·ST금리·개월수만 입력돼도" 최대가능금액이 나오게 한다.
+         예전에는 본건 금액(firstAmt1)이 0이면 무조건 resetDsrMaxBlocks() 로 지웠다.
+         그런데 계산식은 "금액 1원당 연간상환액"을 구해 나누는 구조라
+         금액 자체가 없어도 금리·개월수만 있으면 계산할 수 있다.
+         → 금액 조건은 제거하고, 금리+기간만 확인한다. */
       const firstCategory1 = firstRow.querySelector('.mort-loan-category')?.value || '';
       if (firstCategory1 === '연간원리금') {
-        resetDsrMaxBlocks();
-      } else if (firstAmt1 <= 0) {
         resetDsrMaxBlocks();
       } else if (combinedRate1 > 0 && term1 > 0) {
         const mRate = combinedRate1 / 12;
